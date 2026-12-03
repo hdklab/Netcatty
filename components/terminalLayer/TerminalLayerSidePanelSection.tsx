@@ -599,25 +599,9 @@ function TerminalLayerSidePanelSectionInner({ ctx }: { ctx: SidePanelContext }) 
     select: (tool) => ctx.handleSwitchSidePanelTab?.(tool),
     withdraw: (tabId, paneId, tool) => ctx.handleWithdrawPluginSidebarPane?.(tabId, paneId, tool) });
   if (!hasMountedSidePanelContent(ctx)) {
-    // Keep AI scope maintenance alive even with zero mounted tool panels so
-    // merge/dissolve handoff still runs when the user closed AI before the
-    // workspace topology change.
-    const AISidePanelStateRoot = ctx.AISidePanelStateRoot as
-      | React.ComponentType<{
-        validAIScopeTargetIds: Set<string>;
-        workspaces: import('../../types').Workspace[];
-        children: React.ReactNode;
-      }>
-      | undefined;
-    if (!AISidePanelStateRoot) return null;
-    return (
-      <AISidePanelStateRoot
-        validAIScopeTargetIds={ctx.validAIScopeTargetIds as Set<string>}
-        workspaces={ctx.workspaces as import('../../types').Workspace[]}
-      >
-        {null}
-      </AISidePanelStateRoot>
-    );
+    // AI scope maintenance now runs from the layer-wide provider in
+    // TerminalLayerTabBridge, so an empty side panel needs no AI state tree.
+    return null;
   }
   return <TerminalLayerSidePanelInner ctx={ctx} pluginSidebar={pluginSidebar} />;
 }

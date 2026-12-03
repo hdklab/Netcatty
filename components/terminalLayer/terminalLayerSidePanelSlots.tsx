@@ -686,11 +686,7 @@ function SidePanelAiSlotInner({
     : EMPTY_VAULT_NOTES;
 
   return (
-    <AISidePanelStateRoot
-      validAIScopeTargetIds={validAIScopeTargetIds}
-      workspaces={workspaces}
-    >
-      <AIChatPanelsHost
+    <AIChatPanelsHost
         mountedTabIds={mountedAiTabIds}
         activeTabId={activeTabId}
         activeSidePanelTab={isVisible ? 'ai' : null}
@@ -711,7 +707,6 @@ function SidePanelAiSlotInner({
         onFocusAIScopeTarget={handleFocusAIScopeTarget as ((target: { type: 'terminal' | 'workspace'; targetId: string }) => boolean) | undefined}
         workspaces={workspaces}
       />
-    </AISidePanelStateRoot>
   );
 }
 

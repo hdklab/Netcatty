@@ -15,7 +15,7 @@ import { resolveTerminalHibernateEnabled } from '../../domain/terminalHibernate'
 import { isRemoteDesktopProtocol } from '../../domain/remoteDesktop';
 import { resolveTerminalSftpHost } from '../../domain/sftpTerminalIdentity';
 import { shouldMeasureTerminalLayerLayout } from '../terminalPaneVisibility';
-import { AIStateProvider, AiGlobalSidebar } from './TerminalLayerSupport';
+import { AISidePanelStateRoot, AiGlobalSidebar } from './TerminalLayerSupport';
 import { TerminalLayerView } from './TerminalLayerView';
 import { useTerminalAiContexts } from '../../application/state/useTerminalAiContexts';
 import { useTerminalLayerEffects } from './useTerminalLayerEffects';
@@ -781,14 +781,22 @@ export function TerminalLayerTabBridge({ stableRef }: { stableRef: StableRef }) 
   return (
     <>
       <TerminalLayerView ctx={ctx} />
-      <AIStateProvider>
+      {/* One AI state tree for the whole layer. The global sidebar used to mount a
+          second AIStateProvider, and two providers publishing into the shared
+          aiSessionsStore ping-ponged (React "Maximum update depth exceeded") the
+          moment a turn changed sessions. The side-panel host renders inside this
+          same provider (see SidePanelAiSlot). */}
+      <AISidePanelStateRoot
+        validAIScopeTargetIds={s.validAIScopeTargetIds as Set<string>}
+        workspaces={s.workspaces as Workspace[]}
+      >
         <AiGlobalSidebar
           activeTabId={activeTabId}
           contextsByTabId={aiContextsByTabId}
           resolveExecutorContext={resolveAIExecutorContext}
           pendingTerminalSelection={s.pendingTerminalSelectionForAI}
         />
-      </AIStateProvider>
+      </AISidePanelStateRoot>
     </>
   );
 }
