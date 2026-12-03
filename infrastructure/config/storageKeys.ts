@@ -238,6 +238,8 @@ export const STORAGE_KEY_AI_COMMAND_BLOCKLIST = 'netcatty_ai_command_blocklist_v
 export const STORAGE_KEY_AI_COMMAND_TIMEOUT = 'netcatty_ai_command_timeout_v1';
 /** Local proxy server ("this PC as a SOCKS5/HTTP proxy") configuration. */
 export const STORAGE_KEY_LOCAL_PROXY_SERVER = 'netcatty_local_proxy_server_v1';
+/** Syslog receiver ("collect remote system logs here") configuration. */
+export const STORAGE_KEY_SYSLOG_SERVER = 'netcatty_syslog_server_v1';
 export const STORAGE_KEY_AI_RESPONSE_IDLE_TIMEOUT = 'netcatty_ai_response_idle_timeout_v1';
 export const STORAGE_KEY_AI_MAX_ITERATIONS = 'netcatty_ai_max_iterations_v1';
 export const STORAGE_KEY_AI_TOOL_OUTPUT_MAX_CHARS = 'netcatty_ai_tool_output_max_chars_v1';

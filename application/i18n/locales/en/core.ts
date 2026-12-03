@@ -1196,6 +1196,7 @@ Highlight the focused split pane:
   'vault.nav.notes': 'Notes',
   'vault.nav.knownHosts': 'Known Hosts',
   'vault.nav.logs': 'Logs',
+  'vault.nav.syslog': 'Syslog',
   'vault.nav.customize': 'Customize sidebar',
   'vault.nav.customizeHint': 'Drag items to reorder or toggle visibility.',
   'vault.nav.hideItem': 'Hide {label}',

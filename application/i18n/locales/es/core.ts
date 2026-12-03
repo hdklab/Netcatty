@@ -1196,6 +1196,7 @@ Resalta el panel dividido enfocado:
   'vault.nav.notes': 'Notas',
   'vault.nav.knownHosts': 'Hosts conocidos',
   'vault.nav.logs': 'Registros',
+  'vault.nav.syslog': 'Syslog',
   'vault.nav.customize': 'Personalizar barra lateral',
   'vault.nav.customizeHint': 'Arrastra elementos para reordenar o alternar visibilidad.',
   'vault.nav.hideItem': 'Ocultar {label}',

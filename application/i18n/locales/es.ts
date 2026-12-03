@@ -7,6 +7,7 @@ import { esAiMessages } from './es/ai';
 import { esSystemManagerMessages } from './es/systemManager';
 import { esScriptsMessages } from './es/scripts';
 import { esWorkflowMessages } from './es/workflow';
+import { esSyslogMessages } from './es/syslog';
 
 export type { Messages } from './types';
 
@@ -19,6 +20,7 @@ const es: Messages = {
   ...esSystemManagerMessages,
   ...esScriptsMessages,
   ...esWorkflowMessages,
+  ...esSyslogMessages,
 };
 
 export default es;

@@ -12,7 +12,8 @@ export type BuiltinVaultNavId =
   | 'snippets'
   | 'notes'
   | 'knownhosts'
-  | 'logs';
+  | 'logs'
+  | 'syslog';
 
 export type PluginVaultNavId = `plugin-vault:${string}`;
 
@@ -47,6 +48,7 @@ export const DEFAULT_BUILTIN_VAULT_NAV_ORDER: readonly BuiltinVaultNavId[] = [
   'notes',
   'knownhosts',
   'logs',
+  'syslog',
 ] as const;
 
 /** Sections that cannot be hidden so the user can never lock themselves out. */

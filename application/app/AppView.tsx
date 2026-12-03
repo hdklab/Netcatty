@@ -46,6 +46,7 @@ import { useExternalMcpToggleState } from '../state/useExternalMcpToggleState';
 import { selectPluginThemeTokens } from '../state/pluginContributionEnvironment';
 import { netcattyBridge } from '../../infrastructure/services/netcattyBridge';
 import { bootstrapLocalProxyServer, syncLocalProxyServerProfiles } from '../state/localProxyServerStore';
+import { bootstrapSyslogServer } from '../state/syslogStore';
 import { resolveEffectiveTerminalHost } from '../../domain/terminalHostResolution';
 import { useDefaultLocalShellContext } from '../../lib/useDiscoveredShells';
 import { getAvailablePaneMagnificationController } from '../../domain/paneMagnification';
@@ -302,6 +303,8 @@ function AppViewInner({ domains }: AppViewProps) {
   // status and resume a service the user left enabled, even while the vault proxy
   // page is not mounted.
   useEffect(() => bootstrapLocalProxyServer(), []);
+  // Syslog receiver: keep collecting remote system logs while the page is closed.
+  useEffect(() => bootstrapSyslogServer(), []);
   useEffect(() => {
     syncLocalProxyServerProfiles(proxyProfiles);
   }, [proxyProfiles]);

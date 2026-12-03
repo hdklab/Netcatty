@@ -752,6 +752,7 @@ Vaults 分頁維持扁平，不使用這塊背景。
   'vault.nav.notes': '筆記',
   'vault.nav.knownHosts': '已知主機',
   'vault.nav.logs': '日誌',
+  'vault.nav.syslog': '遠端日誌',
   'vault.nav.customize': '自訂側邊欄',
   'vault.nav.customizeHint': '拖曳項目以調整順序，或切換顯示狀態。',
   'vault.nav.hideItem': '隱藏「{label}」',

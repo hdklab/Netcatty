@@ -691,6 +691,7 @@ function createBridgeRegistrar(context) {
     transferBridge.registerHandlers(ipcMain, { terminalWorkerManager });
     portForwardingBridge.registerHandlers(ipcMain, { terminalWorkerManager });
     require("../bridges/localProxyServerBridge.cjs").registerHandlers(ipcMain);
+    require("../bridges/syslogServerBridge.cjs").registerHandlers(ipcMain);
     const sshChannelBridge = require("../bridges/sshChannelBridge.cjs");
     sshChannelBridge.init({ sessions, sftpClients, userDataDir });
     sshChannelBridge.registerHandlers(ipcMain, { terminalWorkerManager });

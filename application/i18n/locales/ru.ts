@@ -7,6 +7,7 @@ import { ruAiMessages } from './ru/ai';
 import { ruSystemManagerMessages } from './ru/systemManager';
 import { ruScriptsMessages } from './ru/scripts';
 import { ruWorkflowMessages } from './ru/workflow';
+import { ruSyslogMessages } from './ru/syslog';
 
 export type { Messages } from './types';
 
@@ -19,6 +20,7 @@ const ru: Messages = {
   ...ruSystemManagerMessages,
   ...ruScriptsMessages,
   ...ruWorkflowMessages,
+  ...ruSyslogMessages,
 };
 
 export default ru;

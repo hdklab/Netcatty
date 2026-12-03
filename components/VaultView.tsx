@@ -189,6 +189,7 @@ export type VaultSection =
   | "port"
   | "knownhosts"
   | "logs"
+  | "syslog"
   | `plugin-vault:${string}`;
 
 const haveSameHostOrderResult = (previous: Host[], next: Host[]) => {

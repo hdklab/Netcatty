@@ -33,7 +33,7 @@ import { LazyLoadBoundary } from "../ui/lazy-load-boundary";
 import { toast } from "../ui/toast";
 import { AppWordmark } from "../AppWordmark";
 import { openHostBrowser } from "../../application/hostBrowser";
-import { Folder, Workflow } from "lucide-react";
+import { Folder, Rss, Workflow } from "lucide-react";
 import { activeTabStore } from "../../application/state/activeTabStore";
 import { useSettingsChromeStore } from "../../application/state/settingsChromeStore";
 import { RippleButton } from "../ui/ripple";
@@ -48,6 +48,10 @@ import {
 } from './VaultNavCustomizePopover';
 import type { VaultNavItemDescriptor } from './VaultNavSidebar';
 import { RdpProtocolIcon, VncProtocolIcon } from "../icons/RemoteDesktopIcons";
+
+const LazySyslogViewer = React.lazy(() =>
+  import("../SyslogViewer").then((module) => ({ default: module.SyslogViewer })),
+);
 
 type VaultViewLayoutContext = Record<string, any>;
 
@@ -669,6 +673,15 @@ export function VaultViewLayout({ ctx }: { ctx: VaultViewLayoutContext }) {
           locked: isLockedVaultNavId("logs"),
         },
       ],
+      [
+        "syslog",
+        {
+          id: "syslog",
+          label: t("vault.nav.syslog"),
+          icon: <Rss size={16} className="flex-shrink-0" />,
+          locked: isLockedVaultNavId("syslog"),
+        },
+      ],
     ]);
     for (const page of pluginVault?.pages ?? []) {
       const fullLabel = `${page.title} — ${page.pluginName}`;
@@ -1109,6 +1122,30 @@ export function VaultViewLayout({ ctx }: { ctx: VaultViewLayoutContext }) {
               {sidebarCollapsed && (
                 <TooltipContent side="right">
                   {t("vault.nav.logs")}
+                </TooltipContent>
+              )}
+            </Tooltip>
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <RippleButton
+                  variant={currentSection === "syslog" ? "secondary" : "ghost"}
+                  className={cn(
+                    "w-full h-10",
+                    sidebarCollapsed
+                      ? "justify-center p-0"
+                      : "justify-start gap-3",
+                    currentSection === "syslog" &&
+                      "bg-foreground/10 text-foreground hover:bg-foreground/15 border-border/40",
+                  )}
+                  onClick={() => setCurrentSection("syslog")}
+                >
+                  <Rss size={16} className="flex-shrink-0" />
+                  {!sidebarCollapsed && t("vault.nav.syslog")}
+                </RippleButton>
+              </TooltipTrigger>
+              {sidebarCollapsed && (
+                <TooltipContent side="right">
+                  {t("vault.nav.syslog")}
                 </TooltipContent>
               )}
             </Tooltip>
@@ -1821,6 +1858,14 @@ export function VaultViewLayout({ ctx }: { ctx: VaultViewLayoutContext }) {
                     hosts={hosts}
                     onOpenLogView={onOpenLogView}
                   />
+                </Suspense>
+              </LazyLoadBoundary>
+            )}
+            {/* Remote system logs: syslog receiver (global, not per session). */}
+            {currentSection === "syslog" && (
+              <LazyLoadBoundary name="Remote system logs" resetKey="syslog">
+                <Suspense fallback={<VaultSectionLoading />}>
+                  <LazySyslogViewer />
                 </Suspense>
               </LazyLoadBoundary>
             )}

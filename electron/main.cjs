@@ -1839,6 +1839,11 @@ if (!gotLock) {
       console.warn("Error during local proxy server cleanup:", err);
     }
     try {
+      require("./bridges/syslogServerBridge.cjs").stopSyslogServer();
+    } catch (err) {
+      console.warn("Error during syslog receiver cleanup:", err);
+    }
+    try {
       getFileWatcherBridge().cleanup?.();
     } catch (err) {
       console.warn("Error during file watcher cleanup:", err);

@@ -1712,6 +1712,33 @@ function createPreloadApi(ctx) {
     return () => ipcRenderer.removeListener("netcatty:proxyserver:status", handler);
   },
 
+  // Syslog receiver: this PC collects system logs from remote devices.
+  startSyslogServer: async (options) => {
+    return ipcRenderer.invoke("netcatty:syslog:start", options);
+  },
+  stopSyslogServer: async () => {
+    return ipcRenderer.invoke("netcatty:syslog:stop");
+  },
+  getSyslogServerStatus: async () => {
+    return ipcRenderer.invoke("netcatty:syslog:status");
+  },
+  listSyslogEntries: async () => {
+    return ipcRenderer.invoke("netcatty:syslog:snapshot");
+  },
+  clearSyslogEntries: async () => {
+    return ipcRenderer.invoke("netcatty:syslog:clear");
+  },
+  onSyslogServerStatus: (listener) => {
+    const handler = (_event, payload) => listener(payload);
+    ipcRenderer.on("netcatty:syslog:status", handler);
+    return () => ipcRenderer.removeListener("netcatty:syslog:status", handler);
+  },
+  onSyslogBatch: (listener) => {
+    const handler = (_event, payload) => listener(payload);
+    ipcRenderer.on("netcatty:syslog:batch", handler);
+    return () => ipcRenderer.removeListener("netcatty:syslog:batch", handler);
+  },
+
   // Port Forwarding API
   startPortForward: async (options) => {
     return ipcRenderer.invoke("netcatty:portforward:start", options);

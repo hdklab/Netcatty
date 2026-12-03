@@ -752,6 +752,7 @@ Vaults 标签保持扁平，不使用这块背景。
   'vault.nav.notes': '笔记',
   'vault.nav.knownHosts': '已知主机',
   'vault.nav.logs': '日志',
+  'vault.nav.syslog': '远程日志',
   'vault.nav.customize': '自定义侧边栏',
   'vault.nav.customizeHint': '拖动项目以调整顺序，或切换显示状态。',
   'vault.nav.hideItem': '隐藏「{label}」',

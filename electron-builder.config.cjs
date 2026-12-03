@@ -153,6 +153,8 @@ module.exports = {
         // TypeScript under domain/ is excluded below, so the .cjs must be listed.
         'domain/systemManager/containerRuntime.shared.cjs',
         'domain/singleChannelSshBanner.shared.cjs',
+        // Syslog receiver (main process) parses RFC 5424 / RFC 3164 with this.
+        'domain/syslog.shared.cjs',
         'domain/sshServerVendor.mjs',
         // sshAuthHelper.cjs requires this at load. TypeScript under domain/
         // is excluded below, so the shared TOTP runtime must be listed.

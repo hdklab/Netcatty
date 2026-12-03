@@ -54,6 +54,7 @@ test('normalizeVaultNavConfig handles null, corrupted, duplicate, legacy monitor
     'snippets',
     'notes',
     'knownhosts',
+    'syslog',
     MONITOR_PLUGIN,
   ]);
   // 'hosts' is locked and must never be hidden.
@@ -102,6 +103,8 @@ test('newly installed plugin appears automatically even when a custom order is s
     'snippets',
     'knownhosts',
     'logs',
+    // A newly added built-in section is appended for an existing saved order.
+    'syslog',
     MONITOR_PLUGIN,
   ]);
   assert.equal(reconciled.hidden.includes(MONITOR_PLUGIN), false);

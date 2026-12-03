@@ -1180,6 +1180,7 @@ export const ruCoreMessages: Messages = {
   'vault.nav.notes': 'Заметки',
   'vault.nav.knownHosts': 'Известные хосты',
   'vault.nav.logs': 'Журналы',
+  'vault.nav.syslog': 'Syslog',
   'vault.nav.customize': 'Настроить боковую панель',
   'vault.nav.customizeHint': 'Перетаскивайте элементы для сортировки или переключения видимости.',
   'vault.nav.hideItem': 'Скрыть «{label}»',

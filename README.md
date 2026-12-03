@@ -186,6 +186,11 @@ If you regularly work with a fleet of servers, Netcatty is built for speed and f
   - `ser2net` numbers flow control differently from RFC 2217; Netcatty asks for the server signature first and uses the server's own numbering, falling back to the RFC values when no signature arrives
 - **Choosing a port** — on a multi-port serial server each `/dev/ttyUSBn` usually has its own TCP port (e.g. `ser2net` raw `4001-4009`, telnet/RFC 2217 `4101-4109`); RFC 2217 needs the telnet-style port, since a raw port carries no line-settings channel
 
+### 📡 Remote System Logs (syslog)
+- **Built-in syslog receiver** — point switches, routers, Linux hosts or containers at this machine and watch their system logs inside Netcatty, without a separate collector
+- **Standard protocols** — RFC 5424 and legacy RFC 3164 over UDP **and** TCP at the same time (TCP accepts both octet-counted and newline framing); the viewer decodes priority, facility, host, app, pid and timestamp
+- **Filtering** — by severity ceiling, by source (host · app) and by text or a regular expression, with the pattern mirrored into the raw line when a device sends non-standard content
+
 ### 🎨 Personalization
 - **Custom themes** — tune the app appearance to your taste
 - **Keyword highlighting** — customize highlight rules for terminal output

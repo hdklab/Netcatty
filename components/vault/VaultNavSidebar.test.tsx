@@ -221,6 +221,7 @@ test('VaultNavSidebar supports drag-and-drop reorder (expanded + collapsed), sho
       'notes',
       'knownhosts',
       'logs',
+      'syslog',
       DB_PLUGIN,
       MONITOR_PLUGIN,
     ]);
@@ -340,6 +341,7 @@ test('VaultNavSidebar supports drag-and-drop reorder (expanded + collapsed), sho
       'notes',
       'knownhosts',
       'logs',
+      'syslog',
       MONITOR_PLUGIN,
     ]);
   } finally {
