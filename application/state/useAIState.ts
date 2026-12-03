@@ -592,38 +592,6 @@ export function useAIState(options?: UseAIStateOptions) {
       try {
         const key = e.key;
         switch (key) {
-          case STORAGE_KEY_AI_PROVIDERS: {
-            const parsed = localStorageAdapter.read<ProviderConfig[]>(STORAGE_KEY_AI_PROVIDERS);
-            if (parsed != null && !Array.isArray(parsed)) {
-              console.warn('[useAIState] Cross-window sync: AI_PROVIDERS is not an array, skipping');
-              break;
-            }
-            setProvidersRaw(parsed ?? []);
-            break;
-          }
-          case STORAGE_KEY_AI_ACTIVE_PROVIDER:
-            setActiveProviderIdRaw(localStorageAdapter.readString(STORAGE_KEY_AI_ACTIVE_PROVIDER) ?? '');
-            break;
-          case STORAGE_KEY_AI_ACTIVE_MODEL:
-            setActiveModelIdRaw(localStorageAdapter.readString(STORAGE_KEY_AI_ACTIVE_MODEL) ?? '');
-            break;
-          case STORAGE_KEY_AI_PERMISSION_MODE: {
-            const mode = localStorageAdapter.readString(STORAGE_KEY_AI_PERMISSION_MODE);
-            if (mode === 'observer' || mode === 'confirm' || mode === 'auto') {
-              setGlobalPermissionModeRaw(mode);
-              getAIBridge()?.aiMcpSetPermissionMode?.(mode);
-            }
-            break;
-          }
-          case STORAGE_KEY_AI_TOOL_INTEGRATION_MODE:
-            {
-              const mode = localStorageAdapter.readString(STORAGE_KEY_AI_TOOL_INTEGRATION_MODE) === 'skills'
-                ? 'skills'
-                : 'mcp';
-              setToolIntegrationModeRaw(mode);
-              getAIBridge()?.aiMcpSetToolIntegrationMode?.(mode);
-            }
-            break;
           case STORAGE_KEY_AI_HOST_PERMISSIONS: {
             const perms = localStorageAdapter.read<HostAIPermission[]>(STORAGE_KEY_AI_HOST_PERMISSIONS);
             if (perms != null && !Array.isArray(perms)) {

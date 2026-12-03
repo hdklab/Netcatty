@@ -72,6 +72,7 @@ import {
   areExternalAgentListsEqual,
   buildManagedAgentState,
   getInitialManagedAgentPaths,
+  getUnavailablePreferredHarness,
   updateCodebuddyManagedEnv,
   updateCodebuddyManagedOptions,
 } from "./ai/managedAgentState";

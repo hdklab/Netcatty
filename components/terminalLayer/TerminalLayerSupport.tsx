@@ -1159,7 +1159,6 @@ const AiGlobalSidebarInner: React.FC<AiGlobalSidebarProps> = ({
               onOpenVaultHost={onOpenVaultHost}
               onOpenVaultSection={onOpenVaultSection}
               onOpenVaultSnippet={onOpenVaultSnippet}
-              onFocusAIScopeTarget={onFocusAIScopeTarget}
             />
           </div>
         </div>

@@ -99,3 +99,12 @@ test("new host menu keeps the local shell icon at the same size as its siblings"
   assert.match(menu, /<Download size=\{14\} className="shrink-0" \/>/);
   assert.doesNotMatch(menu, /className="w-full justify-start gap-2"/);
 });
+
+test("vault nav writes go through the ctx-provided section setter", () => {
+  // The layout ctx is a Record<string, any>, so a missing destructured setter is
+  // invisible to TypeScript at the call site and every nav click then throws
+  // "ReferenceError: setCurrentSection is not defined".
+  assert.match(vaultViewLayoutSource, /^\s+setCurrentSection,$/m);
+  assert.match(vaultViewLayoutSource, /setCurrentSection\("hosts"\)/);
+  assert.match(vaultViewLayoutSource, /setCurrentSection\("monitor"\)/);
+});

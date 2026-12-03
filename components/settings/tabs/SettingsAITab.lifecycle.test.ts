@@ -165,3 +165,11 @@ test("Settings retains the unavailable saved default, blocks sends and restores 
     assert.equal(choice, DEFAULT_EXTERNAL_AGENT_ID);
   } finally { await act(async () => root.unmount()); }
 });
+
+test("the default-agent picker renders with an imported availability helper", () => {
+  // The picker body runs inside a vm context that injects the helper, so a
+  // component that forgot to import it still passed here while the packaged tab
+  // crashed with "getUnavailablePreferredHarness is not defined".
+  assert.match(source, /^\s+getUnavailablePreferredHarness,$/m);
+  assert.match(source, /getUnavailablePreferredHarness,\n(?:.*\n)*?\} from "\.\/ai\/managedAgentState";/);
+});

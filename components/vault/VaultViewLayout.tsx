@@ -278,6 +278,7 @@ export function VaultViewLayout({ ctx }: { ctx: VaultViewLayoutContext }) {
     ContextMenuTrigger,
     Copy,
     currentSection,
+    setCurrentSection,
     pluginVault,
     vaultNavConfig,
     handleSelectVaultNavItem,
