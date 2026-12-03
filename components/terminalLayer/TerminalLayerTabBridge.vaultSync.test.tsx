@@ -97,6 +97,25 @@ function installDomEnvironment() {
 }
 
 test('TerminalLayerTabBridge forwards isVaultInitialized and updates keys/identities when sessionHostsMap stays unchanged (#4428)', async () => {
+  // The bridge's static graph reaches components/Terminal.tsx, whose .css import
+  // and @xterm/xterm CJS entry cannot load under plain Node ESM. Stub both for
+  // this file: the suite asserts vault-snapshot forwarding, not terminal rendering.
+  const { registerHooks } = await import('node:module');
+  registerHooks({
+    load(url, context, nextLoad) {
+      if (url.endsWith('.css')) {
+        return { format: 'module', source: 'export default {};', shortCircuit: true };
+      }
+      if (url.endsWith('/components/Terminal.tsx')) {
+        return {
+          format: 'module',
+          source: 'export default function TerminalStub() { return null; }',
+          shortCircuit: true,
+        };
+      }
+      return nextLoad(url, context);
+    },
+  });
   const env = installDomEnvironment();
   const { TerminalLayerTabBridge } = await import('./TerminalLayerTabBridge.tsx');
 
