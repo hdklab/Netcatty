@@ -1,5 +1,22 @@
 # Changelog
 
+## [1.2.1] - 2026-12-03
+
+### 功能
+- **远程日志：把本机变成 syslog 接收器**：Vaults 侧栏新增「远程日志」，启动后默认同时监听 UDP 与 TCP（端口 5514——514 在 Linux 上要 root），RFC 5424 与 RFC 3164 都解析，认不出的报文按 `info` 原样保留而不是丢弃。面板按网卡列出可复制的发送地址和 rsyslog 示例（`*.* @host:5514`，TCP 用 `@@`），左栏是「主机 · 程序」来源聚合，右栏日志表支持严重级别上限、来源筛选、关键字或正则过滤（不区分大小写，正则只匹配正文与原始行，写错正则明确提示而不是给一张空表），以及跟随最新、暂停列表（新日志继续进缓冲）、复制当前视图与清空。缓冲 5000 条，超出部分计入「已丢弃」
+- **合并上游 binaricat/Netcatty 至 v1.2.0（288 个提交）**：插件平台（安装/更新/权限说明、宿主渲染的插件视图与 DataGrid、官方 Monitor 插件、插件自带的 Catty 工具）、内置 VNC 与 RDP 远程桌面（多显示器、RDPDR、会话录制与时间轴回看）、Catty 批量能力（`terminal_execute_bulk` / `terminal_start_bulk` / `terminal_poll_bulk` / `terminal_stop_bulk`）、compose bar 显示当前 Git 分支、Cmd/Ctrl+Shift+T 重开刚关掉的标签、标签可移出为独立窗口而不重连、SSH 重连间隔可配（5–3600 秒）、自动补全片段可隐藏、目录选择器支持 Cygwin / WSL / Git Bash / CMD / PowerShell、SFTP 树视图双击行为与默认下载目录、SFTP 目录前进后退、分组可用「直连（不走代理）」、系统管理端口页一键本地端口转发、首次启动按系统语言选界面语言，以及 DeepSeek 网页搜索与 OpenCode 两个 AI 提供方、工具输出截断上限可配
+
+### 修复
+- **主机编辑里给 SSH 主机加 RDP / VNC / Telnet 变成了死按钮**：合并 276 个上游提交时丢了这组回调——上游的 `HostDetailsConnectionSections` 要靠 prop 拿「启用次要协议 / 仅使用该协议 / 设为默认 / 删除协议」，而 fork 这边的调用点一个都没传，于是标签点得动但下面既没有「添加 RDP」，点「仅使用 RDP」也毫无反应，只剩兜底分支把 `protocol` 直接改掉，等于把主机悄悄换成另一种协议。现在按上游的形状把协议管理回调、默认连接行为、伴随 RDP/VNC 凭据草稿与 telnet 端口 / 凭据一起传下去
+- **发完消息终端只剩「Terminal could not load. Reload」**：合并上游后 AI 状态树有两份——fork 的全局侧栏在 `TerminalLayerTabBridge` 自建 `AIStateProvider`，上游的 `AISidePanelStateRoot` 又在 `TerminalLayerSidePanelSection` 挂了一份，两边各有独立的会话与草稿，却都往同一个 `aiSessionsStore` 发布快照（实测 6 秒 74 次，会话数在 20 与 21 之间来回），最终 React 抛 #185「Maximum update depth exceeded」，终端层被 `LazyLoadBoundary` 接住只剩一张错误卡。现在整层只有一个 provider，同时包住终端视图与全局 AI 侧栏
+- **Vaults 侧栏、设置 → AI、AI 侧栏一点就崩**：合并 276 个提交时四处绑定在并集式冲突解决中丢掉（`VaultViewLayout` 的 `setCurrentSection`、`SettingsAITab` 的 `getUnavailablePreferredHarness`、`TerminalLayerSupport` 里上游从未提供的 prop、`useAIState` 中已随状态迁移删除的跨窗口同步 `switch`），编译与构建都不报错，运行时才抛 `ReferenceError`。补齐绑定，并给两处加源码断言
+
+### 设计原理
+- syslog 是「接收」而不是「远端 tail」：监听器放在主进程（`electron/bridges/syslogServer.cjs`，`dgram` 与 `net` 同时开），解析器抽成 `domain/syslog.shared.cjs` 供主进程与渲染层共用，IPC 侧按 200 ms 合批、每帧最多 400 条推送——一台刷屏设备否则足以把渲染层打死；渲染层另有自己的缓冲与暂停位，所以「暂停列表」不丢日志，只有超过 5000 条才开始计丢弃。绑定地址是白名单：保存的地址若已不在本机必须以 `invalid-address` 报错，绝不回落到 `0.0.0.0`，否则一次网卡变化就把监听器悄悄暴露到所有网段。服务生命周期挂在模块 store 与 `AppView` 的 bootstrap 上，切走页面仍在收集
+- TCP 侧先按 RFC 6587 的 octet-counted 帧解析，失败再退回换行分帧，坏计数直接丢帧让流重新同步；RFC 3164 时间戳没有年份，按当前年补并在读到比现在晚一天以上时回退一年，否则 12 月的日志在元旦当天全变成明年
+- AI 状态只允许一棵树：两个 provider 共用同一个外部 store 时，任何一次快照发布都是互相覆盖的竞态，而 React 的更新深度保护会把它表现成「终端加载失败」——这类症状先找重复的状态树，不要去查 PTY
+- 上游合并的并集式冲突解决会静默吞掉绑定（两边各留自己的 hunk，谁也没留下另一边的 import 与解构），而 lint、`vite build` 和用 `vm` 注入上下文的测试全都照绿；所以合并后固定扫一遍 `tsc --noEmit` 的 `TS2304` / `TS2552`，并给「名字靠 import 才存在」的文件补源码断言
+
 ## [1.1.101] - 2026-10-29
 
 ### 功能
