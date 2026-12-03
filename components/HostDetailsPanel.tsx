@@ -2181,6 +2181,37 @@ const HostDetailsPanel: React.FC<HostDetailsPanelPropsWithResize> = ({
           distroOptions={distroOptions}
           effectiveFormDistro={effectiveFormDistro}
           getDistroOptionLabel={getDistroOptionLabel}
+          resolutionDraft={resolutionDraft}
+          onResolutionDraftChange={onResolutionDraftChange}
+          onSelectPrimaryProtocol={handleSwitchOnlyProtocol}
+          activeProtocolTab={activeProtocolTab}
+          enabledProtocols={enabledProtocols}
+          defaultConnectProtocol={defaultConnectProtocol}
+          effectiveConnectBehavior={effectiveConnectBehavior}
+          onSelectProtocolTab={handleSelectProtocolTab}
+          onEnableSecondaryProtocol={handleEnableSecondaryProtocol}
+          onSwitchOnlyProtocol={handleSwitchOnlyProtocol}
+          onSetDefaultProtocol={handleSetDefaultProtocol}
+          onSetConnectBehavior={handleSetConnectBehavior}
+          onRemoveProtocol={handleRemoveProtocol}
+          onCreateIdentity={onCreateIdentity}
+          companionCredentialDrafts={companionCredentialDrafts}
+          onCompanionCredentialDraftChange={(proto: "rdp" | "vnc", draft: { username: string; password: string } | undefined) => {
+            setCompanionCredentialDrafts((prev) => ({
+              ...prev,
+              [proto]: draft,
+            }));
+          }}
+          effectiveTelnetPort={effectiveTelnetPort}
+          effectiveTelnetUsername={effectiveTelnetUsername}
+          effectiveTelnetPassword={effectiveTelnetPassword}
+          effectiveTelnetThemeId={effectiveTelnetThemeId}
+          telnetIdentityOptions={telnetIdentityOptions}
+          selectedTelnetIdentity={selectedTelnetIdentity}
+          updateTelnetIdentity={updateTelnetIdentity}
+          showTelnetPassword={showTelnetPassword}
+          setShowTelnetPassword={setShowTelnetPassword}
+          onOpenTelnetThemeSelect={() => setActiveSubPanel("telnet-theme-select")}
         /> : null}
 
         {onSnippetsChange && !isFileOnly ? (
