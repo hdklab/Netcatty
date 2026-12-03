@@ -17,7 +17,7 @@ test("the host editor offers a connection-type picker instead of a separate seri
 
 test("a serial draft never passes the SSH credential gate", () => {
   const source = read("./HostDetailsPanel.tsx");
-  const marker = "!pluginProtocolActive && !isSerialProtocol && !usesFtpOnly && !hasRequiredHostAuthCredential";
+  const marker = "!pluginProtocolActive && !isRemoteDesktopPrimary && !isSerialProtocol && !usesFtpOnly && !hasRequiredHostAuthCredential";
 
   assert.ok(source.includes(marker), "serial drafts must skip the credential requirement");
 });

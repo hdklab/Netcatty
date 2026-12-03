@@ -48,7 +48,7 @@ import { materializeHostProxyProfile } from '../../domain/proxyProfiles';
 import { useVaultHostDeletion } from '../state/useVaultHostDeletion';
 import { buildSshDeepLinkConnectionHost, buildSshDeepLinkEphemeralHost, buildSshDeepLinkEphemeralHostFromSaved, buildSshDeepLinkHostDraft, findSshDeepLinkHost, parseSshDeepLink } from '../../domain/sshDeepLink';
 import { buildTelnetDeepLinkConnectionHost, buildTelnetDeepLinkEphemeralHostFromSaved, buildTelnetDeepLinkOpenHost, findTelnetDeepLinkHost, materializeTelnetDeepLinkMatchHost, parseTelnetDeepLink } from '../../domain/telnetDeepLink';
-import { buildJmsDeepLinkEphemeralHost, isSupportedJmsProtocol, parseJmsDeepLink } from '../../domain/jmsDeepLink';
+import { buildJmsDeepLinkEphemeralHost, parseJmsDeepLinkResult } from '../../domain/jmsDeepLink';
 import { applyEphemeralHostDistroUpdate, applyEphemeralHostsUpdate, splitHostsUpdateByEphemeral } from '../../domain/ephemeralHosts';
 import { prepareConnectionHost, temporaryConnectionPrepareOptions } from '../../domain/legacyAlgorithms';
 import { resolveHostAuth } from '../../domain/sshAuth';
@@ -105,7 +105,8 @@ import { collectSnippetDeleteIds } from '../../domain/snippetSelection.ts';
 import { shouldOpenLocalTerminalOnStartup, resolveStartupLandingSetting } from '../../domain/startupLanding';
 import { createOpenTerminalQueue } from './openTerminalQueue';
 import { useAppStartupEffects } from './useAppStartupEffects';
-import { handleTrayJumpToSessionImpl, handleTrayTogglePortForwardImpl, handleTrayPanelConnectImpl, handleTrayPanelConnectRequestImpl, flushQueuedTrayPanelConnectHostsImpl, handleGlobalHotkeyKeyDownImpl, handleEscapeKeyDownImpl, handleKeyboardInteractiveSubmitImpl, handleKeyboardInteractiveCancelImpl, handlePassphraseSubmitImpl, handlePassphraseCancelImpl, handlePassphraseSkipImpl, handleFidoPromptSubmitImpl, handleFidoPromptCancelImpl, createLocalTerminalWithCurrentShellImpl, splitSessionWithCurrentShellImpl, copySessionWithCurrentShellImpl, duplicateSessionWithCurrentShellImpl, copyWorkspaceWithCurrentShellImpl, copySessionToNewWindowWithCurrentShellImpl, confirmIfBusyLocalTerminalImpl, closeTabsBatchImpl, executeHotkeyActionImpl, handleCreateLocalTerminalImpl, handleConnectToHostImpl, handleTerminalDataCaptureImpl, startRestoredSessionConnectionLogImpl, hasMultipleProtocolsImpl, handleHostConnectWithProtocolCheckImpl, handleProtocolSelectImpl, handleRootContextMenuImpl, markForwardedNativeShortcutEvent } from './AppHandlers';
+import { handleTrayJumpToSessionImpl, handleTrayTogglePortForwardImpl, handleTrayPanelConnectImpl, handleTrayPanelConnectRequestImpl, flushQueuedTrayPanelConnectHostsImpl, handleGlobalHotkeyKeyDownImpl, handleEscapeKeyDownImpl, handleKeyboardInteractiveSubmitImpl, handleKeyboardInteractiveCancelImpl, handlePassphraseSubmitImpl, handlePassphraseCancelImpl, handlePassphraseSkipImpl, handleFidoPromptSubmitImpl, handleFidoPromptCancelImpl, createLocalTerminalWithCurrentShellImpl, splitSessionWithCurrentShellImpl, copySessionWithCurrentShellImpl, duplicateSessionWithCurrentShellImpl, copyWorkspaceWithCurrentShellImpl, copySessionToNewWindowWithCurrentShellImpl, moveSessionToNewWindowImpl, confirmIfBusyLocalTerminalImpl, closeTabsBatchImpl, executeHotkeyActionImpl, handleCreateLocalTerminalImpl, handleConnectToHostImpl, handleConnectRemoteDesktopImpl, handleOpenSystemRemoteDesktopImpl, handleTerminalDataCaptureImpl, startRestoredSessionConnectionLogImpl, hasMultipleProtocolsImpl, handleHostConnectWithProtocolCheckImpl, handleProtocolSelectImpl, handleRootContextMenuImpl, markForwardedNativeShortcutEvent } from './AppHandlers';
+import type { RemoteDesktopProtocol } from '../../domain/remoteDesktop';
 
 type OpenSessionInNewWindowPayload = {
   title?: string;
@@ -261,10 +262,12 @@ export function AppSideEffects() {
     createLocalTerminal,
     createSerialSession,
     connectToHost,
+    connectToHostRemoteDesktop,
     appendHostToWorkspaceConfirmed,
     closeSession,
     closeSessions,
     closeWorkspace,
+    reopenLastClosedTab,
     updateSessionStatus,
     createWorkspaceWithHosts,
     createWorkspaceFromTargets,
@@ -284,6 +287,7 @@ export function AppSideEffects() {
     createSessionFromCloneSource,
     getSessionRestoreCwd,
     renameSessionInline,
+    setSessionPoppedOut,
   } = sessionState;
 
   // Presence-only list: keystrokes must not rebuild App domains / TopTabs structure.
@@ -293,6 +297,8 @@ export function AppSideEffects() {
     () => new Map(hosts.map((host) => [host.id, host])),
     [hosts],
   );
+  const hostByIdRef = useRef(hostById);
+  hostByIdRef.current = hostById;
   const terminalHosts = useMemo(
     () => (ephemeralHosts.length > 0 ? [...hosts, ...ephemeralHosts] : hosts),
     [hosts, ephemeralHosts],
@@ -599,12 +605,43 @@ export function AppSideEffects() {
   });
 
   // Window controls - must be before update toast effect which uses openSettingsWindow
-  const { openSettingsWindow } = useWindowControls();
+  const { openSettingsWindow, isFullscreen, onFullscreenChanged } = useWindowControls();
+
+  // Sync host platform and fullscreen state to DOM so platform-aware chrome
+  // (such as macOS rounded window corners on outer split-pane focus borders)
+  // stays accurate across fullscreen transitions without per-pane polling.
+  useEffect(() => {
+    const isMac = typeof navigator !== 'undefined' && /Mac/i.test(navigator.platform);
+    if (isMac) {
+      document.documentElement.setAttribute('data-platform', 'darwin');
+    } else {
+      document.documentElement.removeAttribute('data-platform');
+      document.documentElement.removeAttribute('data-window-fullscreen');
+      return undefined;
+    }
+    let cancelled = false;
+    const syncFullscreen = (value: boolean) => {
+      if (value) {
+        document.documentElement.setAttribute('data-window-fullscreen', 'true');
+      } else {
+        document.documentElement.removeAttribute('data-window-fullscreen');
+      }
+    };
+    void isFullscreen().then((value) => {
+      if (!cancelled) syncFullscreen(!!value);
+    });
+    const unsubscribe = onFullscreenChanged((value) => syncFullscreen(!!value));
+    return () => {
+      cancelled = true;
+      unsubscribe();
+    };
+  }, [isFullscreen, onFullscreenChanged]);
   const _handleTrayJumpToSession = useEffectEvent((sessionId: string) => {
     return handleTrayJumpToSessionImpl(() => ({
       sessionId,
       sessions,
       setActiveTabId,
+      setSessionPoppedOut,
       setWorkspaceFocusedSession,
       getActiveTabId: () => activeTabStore.getActiveTabId(),
       netcattyBridge,
@@ -1028,6 +1065,24 @@ export function AppSideEffects() {
 
   const copySessionToNewWindowWithCurrentShell = useCallback((sessionId: string) => { return copySessionToNewWindowWithCurrentShellImpl(() => ({ classifyLocalShellType, discoveredShells, netcattyBridge, resolveShellSetting, sessions, terminalSettings, t, toast }), sessionId); }, [sessions, terminalSettings, discoveredShells, t]);
 
+  const moveSessionToNewWindow = useCallback((sessionId: string) => {
+    return moveSessionToNewWindowImpl(() => ({
+      getActiveTabId: () => activeTabStore.getActiveTabId(),
+      getOrderedTabs: () => orderedTabsRef.current,
+      netcattyBridge,
+      sessions: Array.from(sessionByIdRef.current.values()),
+      setActiveTabId,
+      setSessionPoppedOut,
+      t,
+      toast,
+    }), sessionId);
+  }, [setActiveTabId, setSessionPoppedOut, t]);
+
+  // A tab moved to its own window returns to the tab bar when that window closes.
+  useEffect(() => netcattyBridge.get()?.onTerminalPopupAttachClosed?.(({ sessionId }) => {
+    setSessionPoppedOut(sessionId, false);
+  }), [setSessionPoppedOut]);
+
   const closeTabKeyStr = useMemo(() => {
     if (hotkeyScheme === 'disabled') return null;
     const closeTabBinding = keyBindings.find((binding) => binding.action === 'closeTab');
@@ -1109,12 +1164,14 @@ export function AppSideEffects() {
       fromEditorTabId,
       handleOpenSettingsRef,
       handleRequestCloseEditorTabRef,
+      hostsById: hostByIdRef.current,
       isEditorTabId,
       isPluginViewTabId,
       isQuickSwitcherOpen: isQuickSwitcherOpenRef.current,
       lastMoveFocusTimeRef,
       moveFocusInWorkspace,
       orderedTabs: orderedTabsRef.current,
+      reopenLastClosedTab,
       resolveCloseIntent,
       resolveSnippetsShortcutIntent,
       sessions: sessionsRef.current,
@@ -1146,6 +1203,7 @@ export function AppSideEffects() {
     closePluginViewTab,
     closeSession,
     closeWorkspace,
+    reopenLastClosedTab,
     createLocalTerminalWithCurrentShell,
     splitSessionWithCurrentShell,
     moveFocusInWorkspace,
@@ -1498,6 +1556,38 @@ export function AppSideEffects() {
     }), connectionHost, hidden);
   }, [addConnectionLog, appendHostToWorkspaceConfirmed, connectToHost, resolveEffectiveHost, identities, keys, discoveredShells]);
 
+  const handleConnectRemoteDesktop = useCallback((
+    host: Host,
+    protocol: RemoteDesktopProtocol,
+    options?: { splitFromSessionId?: string },
+  ) => {
+    return handleConnectRemoteDesktopImpl(() => ({
+      addConnectionLog,
+      connectToHostRemoteDesktop,
+      identities,
+      resolveEffectiveHost,
+      systemInfoRef,
+    }), host, protocol, options);
+  }, [addConnectionLog, connectToHostRemoteDesktop, identities, resolveEffectiveHost]);
+
+  const handleOpenSystemRemoteDesktop = useCallback((
+    host: Host,
+    protocol: RemoteDesktopProtocol,
+    rawRdpContent?: string,
+  ) => {
+    void handleOpenSystemRemoteDesktopImpl(() => ({
+      groupConfigs,
+      hosts,
+      identities,
+      keys,
+      knownHosts: knownHostsRef.current,
+      netcattyBridge,
+      proxyProfiles,
+      resolveEffectiveHost,
+      toast,
+    }), host, protocol, rawRdpContent);
+  }, [groupConfigs, hosts, identities, keys, proxyProfiles, resolveEffectiveHost]);
+
   const handleConnectToHostWithTabName = useCallback((host: Host, tabName?: string) => {
     const sessionId = handleConnectToHost(host);
     if (sessionId && tabName) {
@@ -1749,16 +1839,44 @@ export function AppSideEffects() {
   const _processJmsDeepLink = useEffectEvent((payload: { url?: string }) => {
     startupLaunchIntentReceivedRef.current = true;
     const rawUrl = payload?.url || '';
-    const target = parseJmsDeepLink(rawUrl);
-    if (!target) {
-      toast.warning(t('deepLink.jms.invalid'));
+    const result = parseJmsDeepLinkResult(rawUrl);
+    if (result.ok === false) {
+      if (result.reason === 'unsupported_protocol') {
+        toast.warning(t('deepLink.jms.unsupported', { protocol: result.protocol }));
+      } else {
+        toast.warning(t('deepLink.jms.invalid'));
+      }
       return;
     }
-    if (!isSupportedJmsProtocol(target.protocol)) {
-      toast.warning(t('deepLink.jms.unsupported', { protocol: target.protocol }));
-      return;
+    const targetProtocol = result.target.protocol.toLowerCase();
+    const jumpServerRdpLaunchMode = settings.jumpServerRdpLaunchMode ?? 'builtin';
+    if (
+      targetProtocol === 'rdp'
+      && jumpServerRdpLaunchMode === 'system'
+      && result.target.rawRdpFileContent
+    ) {
+      const rdBridge = netcattyBridge.get()?.remoteDesktop;
+      if (rdBridge?.openSystemClient) {
+        void rdBridge.openSystemClient({
+          protocol: 'rdp',
+          hostname: result.target.hostname,
+          port: result.target.port,
+          username: result.target.username || undefined,
+          ...(result.target.password ? { password: result.target.password } : {}),
+          domain: result.target.domain || undefined,
+          label: result.target.label,
+          rdpContent: result.target.rawRdpFileContent,
+        }).then((res) => {
+          if (!res?.ok) {
+            toast.error(res?.error || 'Failed to launch system RDP client');
+          }
+        }).catch((err) => {
+          toast.error(err instanceof Error ? err.message : 'Failed to launch system RDP client');
+        });
+        return;
+      }
     }
-    const ephemeralHost = buildJmsDeepLinkEphemeralHost(target, {
+    const ephemeralHost = buildJmsDeepLinkEphemeralHost(result.target, {
       id: crypto.randomUUID(),
       now: Date.now(),
     });
@@ -1998,7 +2116,26 @@ export function AppSideEffects() {
   const handleHostConnectWithProtocolCheck = useCallback((host: Host) => { return handleHostConnectWithProtocolCheckImpl(() => ({ handleConnectToHost, hasMultipleProtocols, host, resolveEffectiveHost, setIsQuickSwitcherOpen, setProtocolSelectHost }), host); }, [hasMultipleProtocols, handleConnectToHost, resolveEffectiveHost]);
 
   // Handle protocol selection from dialog
-  const handleProtocolSelect = useCallback((protocol: HostProtocol, port: number) => { return handleProtocolSelectImpl(() => ({ handleConnectToHost, port, protocol, protocolSelectHost, setProtocolSelectHost }), protocol, port); }, [protocolSelectHost, handleConnectToHost]);
+  const handleProtocolSelect = useCallback(
+    (protocol: HostProtocol, port: number, rememberDefault?: boolean) => {
+      return handleProtocolSelectImpl(
+        () => ({
+          handleConnectToHost,
+          handleConnectRemoteDesktop,
+          port,
+          protocol,
+          protocolSelectHost,
+          rememberDefault,
+          setProtocolSelectHost,
+          updateHosts,
+        }),
+        protocol,
+        port,
+        rememberDefault,
+      );
+    },
+    [protocolSelectHost, handleConnectToHost, handleConnectRemoteDesktop, updateHosts],
+  );
 
   const handleOpenQuickSwitcher = useCallback(() => {
     setIsQuickSwitcherOpen(true);
@@ -2086,10 +2223,13 @@ export function AppSideEffects() {
       duplicateSessionWithCurrentShell,
       copyWorkspaceWithCurrentShell,
       copySessionToNewWindowWithCurrentShell,
+      moveSessionToNewWindow,
       createWorkspaceFromTargets: createWorkspaceFromEffectiveTargets,
       createWorkspaceWithHosts: createWorkspaceWithEffectiveHosts,
       handleConnectSerial,
       handleConnectToHost,
+      handleConnectRemoteDesktop,
+      handleOpenSystemRemoteDesktop,
       handleCreateLocalTerminal,
       handleHotkeyAction,
       handleSessionStatusChange,
@@ -2164,10 +2304,13 @@ export function AppSideEffects() {
     duplicateSessionWithCurrentShell,
     copyWorkspaceWithCurrentShell,
     copySessionToNewWindowWithCurrentShell,
+    moveSessionToNewWindow,
     createWorkspaceFromEffectiveTargets,
     createWorkspaceWithEffectiveHosts,
     handleConnectSerial,
     handleConnectToHost,
+    handleConnectRemoteDesktop,
+    handleOpenSystemRemoteDesktop,
     handleCreateLocalTerminal,
     handleHotkeyAction,
     handleSessionStatusChange,

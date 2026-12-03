@@ -2,6 +2,8 @@ import type { ModelMessage } from 'ai';
 import type { TokenEstimatorKind } from './types';
 
 const CHARS_PER_TOKEN_FALLBACK = 4;
+export const FULL_IMAGE_VISION_TOKENS = 1_200;
+export const CROPPED_IMAGE_VISION_TOKENS = 600;
 
 /**
  * Characters a tokenizer renders as (about) one token each. Dividing their count
@@ -27,6 +29,13 @@ interface CharCounts {
   other: number;
 }
 
+interface ContentUnits {
+  chars: CharCounts;
+  visionTokens: number;
+}
+
+const EMPTY_COUNTS: CharCounts = { cjk: 0, other: 0 };
+
 function isCjkCodePoint(codePoint: number): boolean {
   return CJK_RANGES.some(([start, end]) => codePoint >= start && codePoint <= end);
 }
@@ -46,23 +55,91 @@ function sumChars(left: CharCounts, right: CharCounts): CharCounts {
   return { cjk: left.cjk + right.cjk, other: left.other + right.other };
 }
 
-function countChars(value: unknown): CharCounts {
-  if (value == null) return { cjk: 0, other: 0 };
-  if (typeof value === 'string') return countStringChars(value);
-  if (Array.isArray(value)) {
-    return value.reduce<CharCounts>(
-      (total, item) => sumChars(total, countChars(item)),
-      { cjk: 0, other: 0 },
-    );
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null;
+}
+
+function isImageContentPart(part: Record<string, unknown>): boolean {
+  if (part.type === 'image') return true;
+  if (part.type === 'file') {
+    const mediaType = typeof part.mediaType === 'string' ? part.mediaType.toLowerCase() : '';
+    return mediaType.startsWith('image/');
   }
-  if (typeof value === 'object') {
-    try {
-      return countStringChars(JSON.stringify(value));
-    } catch {
-      return countStringChars(String(value));
+  return false;
+}
+
+function textHintIndicatesCrop(text: string): boolean {
+  return /"crop"\s*:|\bcrop=/.test(text);
+}
+
+function collectSiblingText(parts: readonly unknown[]): string {
+  let combined = '';
+  for (const part of parts) {
+    if (isRecord(part) && part.type === 'text' && typeof part.text === 'string') {
+      combined += `${part.text}\n`;
     }
   }
-  return countStringChars(String(value));
+  return combined;
+}
+
+function estimateImagePartTokens(
+  part: Record<string, unknown>,
+  siblingTextHint?: string,
+): number {
+  if (siblingTextHint && textHintIndicatesCrop(siblingTextHint)) {
+    return CROPPED_IMAGE_VISION_TOKENS;
+  }
+  const filename = typeof part.filename === 'string' ? part.filename.toLowerCase() : '';
+  if (filename.includes('snip') || filename.includes('crop')) {
+    return CROPPED_IMAGE_VISION_TOKENS;
+  }
+  return FULL_IMAGE_VISION_TOKENS;
+}
+
+function textUnits(chars: CharCounts): ContentUnits {
+  return { chars, visionTokens: 0 };
+}
+
+function estimateUnits(value: unknown, siblingTextHint?: string): ContentUnits {
+  if (value == null) return textUnits(EMPTY_COUNTS);
+  if (typeof value === 'string') return textUnits(countStringChars(value));
+  if (Array.isArray(value)) {
+    const arrayTextHint = collectSiblingText(value) || siblingTextHint;
+    let chars = EMPTY_COUNTS;
+    let visionTokens = 0;
+    for (const item of value) {
+      const units = estimateUnits(item, arrayTextHint);
+      chars = sumChars(chars, units.chars);
+      visionTokens += units.visionTokens;
+    }
+    return { chars, visionTokens };
+  }
+  if (isRecord(value)) {
+    if (isImageContentPart(value)) {
+      return {
+        chars: EMPTY_COUNTS,
+        visionTokens: estimateImagePartTokens(value, siblingTextHint),
+      };
+    }
+    if (value.type === 'tool-result' && isRecord(value.output) && value.output.type === 'content' && Array.isArray(value.output.value)) {
+      const metaOverhead = estimateUnits({
+        type: value.type,
+        toolCallId: value.toolCallId,
+        toolName: value.toolName,
+      });
+      const contentUnits = estimateUnits(value.output.value);
+      return {
+        chars: sumChars(metaOverhead.chars, contentUnits.chars),
+        visionTokens: metaOverhead.visionTokens + contentUnits.visionTokens,
+      };
+    }
+    try {
+      return textUnits(countStringChars(JSON.stringify(value)));
+    } catch {
+      return textUnits(countStringChars(String(value)));
+    }
+  }
+  return textUnits(countStringChars(String(value)));
 }
 
 export function resolveEstimatorKind(providerId?: string | null): TokenEstimatorKind {
@@ -99,7 +176,9 @@ export function estimateTextTokens(text: string, providerId?: string | null): nu
 }
 
 export function estimateUnknownTokens(value: unknown, providerId?: string | null): number {
-  return applyHeuristicMultiplier(countChars(value), resolveEstimatorKind(providerId));
+  const kind = resolveEstimatorKind(providerId);
+  const units = estimateUnits(value);
+  return applyHeuristicMultiplier(units.chars, kind) + units.visionTokens;
 }
 
 export interface EstimateModelMessagesTokensInput {
@@ -116,11 +195,16 @@ export function estimateModelMessagesTokensWithKind(
   input: EstimateModelMessagesTokensInput,
 ): EstimateModelMessagesTokensResult {
   const estimatorKind = resolveEstimatorKind(input.providerId);
-  const counts = input.messages.reduce<CharCounts>((total, message) => {
-    return sumChars(sumChars(total, countChars(message.role)), countChars(message.content));
-  }, { cjk: 0, other: 0 });
+  let chars = EMPTY_COUNTS;
+  let visionTokens = 0;
+  for (const message of input.messages) {
+    const roleUnits = estimateUnits(message.role);
+    const contentUnits = estimateUnits(message.content);
+    chars = sumChars(chars, sumChars(roleUnits.chars, contentUnits.chars));
+    visionTokens += roleUnits.visionTokens + contentUnits.visionTokens;
+  }
   return {
-    tokens: applyHeuristicMultiplier(counts, estimatorKind),
+    tokens: applyHeuristicMultiplier(chars, estimatorKind) + visionTokens,
     estimatorKind,
   };
 }

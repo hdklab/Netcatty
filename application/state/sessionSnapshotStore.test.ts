@@ -84,6 +84,7 @@ test('session actions register and unregister', () => {
     createLocalTerminal: noop,
     createSerialSession: noop,
     connectToHost: noop,
+    connectToHostRemoteDesktop: noop,
     updateSessionStatus: noop,
     updateSessionFontSize: noop,
     clearSessionFontSizeOverride: noop,
@@ -114,6 +115,7 @@ test('session actions register and unregister', () => {
     updateSessionRestoreCwd: noop,
     getSessionRestoreCwd: noop,
     updateSessionDynamicTitle: noop,
+    updateSessionPromptHost: noop,
     updateSessionCodingCliProvider: noop,
   });
   getSessionSnapshotActions()?.setActiveTabId('vault');

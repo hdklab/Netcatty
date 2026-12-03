@@ -18,8 +18,10 @@ import type {
   ProviderConfig,
   WebSearchConfig,
 } from "../../../infrastructure/ai/types";
+import type { TitleModelConfig } from "../../../application/state/useAISettingsState";
 import { DEFAULT_EXTERNAL_AGENT_ID, MANAGED_AGENT_KEYS, type ManagedAgentKey } from "../../../infrastructure/ai/managedAgents";
 import { PROVIDER_PRESETS } from "../../../infrastructure/ai/types";
+import { withOpencodeGoAutoConfiguredModel, shouldAutoActivateOpencodeGo } from "../../../infrastructure/ai/opencodeGo";
 import { useI18n } from "../../../application/i18n/I18nProvider";
 import { Button } from "../../ui/button";
 import { ConfirmDialog } from "../../ui/confirm-dialog";
@@ -62,6 +64,7 @@ import {
 import { WebSearchSettings } from "./ai/WebSearchSettings";
 import { VoiceSettings } from "./ai/VoiceSettings";
 import { QuickMessagesSettings } from "./ai/QuickMessagesSettings";
+import { TitleModelPicker } from "./ai/TitleModelPicker";
 import type { AIQuickMessage } from "../../../infrastructure/ai/quickMessages";
 import { encryptField } from "../../../infrastructure/persistence/secureFieldAdapter";
 import { CursorSdkCard } from "./ai/CursorSdkCard";
@@ -187,6 +190,8 @@ interface SettingsAITabProps {
   setResponseIdleTimeout: (value: number) => void;
   maxIterations: number;
   setMaxIterations: (value: number) => void;
+  toolOutputMaxChars: number;
+  setToolOutputMaxChars: (value: number) => void;
   aiSessionMessageCap: number;
   setAiSessionMessageCap: (value: number) => void;
   webSearchConfig: WebSearchConfig | null;
@@ -195,6 +200,12 @@ interface SettingsAITabProps {
   setQuickMessages: (value: AIQuickMessage[] | ((prev: AIQuickMessage[]) => AIQuickMessage[])) => void;
   showTerminalSelectionAIAction: boolean;
   setShowTerminalSelectionAIAction: (value: boolean | ((prev: boolean) => boolean)) => void;
+  autoLlmTitle: boolean;
+  setAutoLlmTitle: (value: boolean | ((prev: boolean) => boolean)) => void;
+  titleModel: TitleModelConfig | null;
+  setTitleModel: (config: TitleModelConfig | null) => void;
+  agentProviderMap: Record<string, string>;
+  agentModelMap: Record<string, string>;
 }
 
 // ---------------------------------------------------------------------------
@@ -208,7 +219,7 @@ const SettingsAITab: React.FC<SettingsAITabProps> = ({
   removeProvider,
   activeProviderId,
   setActiveProviderId,
-  activeModelId: _activeModelId,
+  activeModelId,
   setActiveModelId,
   globalPermissionMode,
   setGlobalPermissionMode,
@@ -226,6 +237,8 @@ const SettingsAITab: React.FC<SettingsAITabProps> = ({
   setResponseIdleTimeout,
   maxIterations,
   setMaxIterations,
+  toolOutputMaxChars,
+  setToolOutputMaxChars,
   aiSessionMessageCap,
   setAiSessionMessageCap,
   webSearchConfig,
@@ -234,6 +247,12 @@ const SettingsAITab: React.FC<SettingsAITabProps> = ({
   setQuickMessages,
   showTerminalSelectionAIAction,
   setShowTerminalSelectionAIAction,
+  autoLlmTitle,
+  setAutoLlmTitle,
+  titleModel,
+  setTitleModel,
+  agentProviderMap,
+  agentModelMap,
 }) => {
   const {
     permissionGrants,
@@ -443,7 +462,7 @@ const SettingsAITab: React.FC<SettingsAITabProps> = ({
       apiKeyPresent?: boolean;
       refreshShellEnv?: boolean;
       commandSource?: "manual" | "auto";
-      removeUnavailableManualPath?: boolean;
+      recheckSavedPath?: boolean;
     },
   ) => {
     const bridge = getBridge();
@@ -476,7 +495,7 @@ const SettingsAITab: React.FC<SettingsAITabProps> = ({
         options?.commandSource === "manual"
         && customPath.trim()
         && !result?.available
-        && !options.removeUnavailableManualPath
+        && !options.recheckSavedPath
       ) {
         readAgentPathControls(agentPathControlsRef, agentKey).setInfo(result);
         return result;
@@ -527,9 +546,14 @@ const SettingsAITab: React.FC<SettingsAITabProps> = ({
         void resolveAgentPath(task.key, task.path, {
           ...task.options,
           commandSource: task.path ? "manual" : "auto",
-          removeUnavailableManualPath: Boolean(task.path),
-        }).finally(() => {
-          autoResolvedAgentStateRef.current[task.key] = "done";
+          recheckSavedPath: Boolean(task.path),
+        }).then((result) => {
+          if (result?.available) {
+            autoResolvedAgentStateRef.current[task.key] = "done";
+          } else {
+            // Retry a failed check on the next visit to the Agents tab.
+            delete autoResolvedAgentStateRef.current[task.key];
+          }
         });
       }, task.delayMs));
     return () => {
@@ -648,13 +672,21 @@ const SettingsAITab: React.FC<SettingsAITabProps> = ({
     [removeProvider, editingProviderId, removeProviderConfirm],
   );
 
-  // Agent options for the default agent. External agents only — the built-in
-  // Catty agent is gone — so a stale selection falls back to the first enabled
-  // agent, or to the default external agent when none is enabled yet.
-  const agentOptions = useMemo(() => externalAgents
-    .filter((a) => canSendWithAgent(a.id, externalAgents))
-    .map((a) => ({ value: a.id, label: a.name, icon: <AgentIconBadge agent={a} size="xs" variant="plain" /> })),
-  [externalAgents]);
+  // Agent options for default agent. Include a saved default that is temporarily
+  // offline as a disabled option: this preserves the setting without offering
+  // that harness for new selections. External agents only - the built-in Catty
+  // agent is gone in this fork.
+  const agentOptions = useMemo(() => {
+    const unavailable = getUnavailablePreferredHarness(externalAgents, defaultAgentId);
+    return externalAgents
+      .filter((a) => a === unavailable || canSendWithAgent(a.id, externalAgents))
+      .map((a) => ({
+        value: a.id,
+        label: a === unavailable ? `${a.name} (${t('ai.defaultAgent.unavailable')})` : a.name,
+        icon: <AgentIconBadge agent={a} size="xs" variant="plain" />,
+        disabled: a === unavailable ? true : undefined,
+      }));
+  }, [externalAgents, defaultAgentId, t]);
 
   useEffect(() => {
     if (agentOptions.some((option) => option.value === defaultAgentId)) return;
@@ -1060,9 +1092,16 @@ const SettingsAITab: React.FC<SettingsAITabProps> = ({
                     }
                     onRemove={() => handleRemoveProvider(provider.id)}
                     onUpdate={(updates) => {
-                      updateProvider(provider.id, updates);
-                      if (provider.id === activeProviderId && updates.defaultModel !== undefined) {
-                        setActiveModelId(updates.defaultModel || "");
+                      const nextUpdates = withOpencodeGoAutoConfiguredModel(provider, updates);
+                      updateProvider(provider.id, nextUpdates);
+                      if (provider.id === activeProviderId && nextUpdates.defaultModel !== undefined) {
+                        setActiveModelId(nextUpdates.defaultModel || "");
+                      }
+                      const otherProvidersEnabled = providers.some((p) => p.id !== provider.id && p.enabled);
+                      if (shouldAutoActivateOpencodeGo(provider, otherProvidersEnabled, !!nextUpdates.apiKey)) {
+                        updateProvider(provider.id, { enabled: true });
+                        setActiveProviderId(provider.id);
+                        setActiveModelId(nextUpdates.defaultModel || provider.defaultModel || "");
                       }
                     }}
                     isEditing={editingProviderId === provider.id}
@@ -1346,6 +1385,35 @@ const SettingsAITab: React.FC<SettingsAITabProps> = ({
                   <span className="text-xs text-muted-foreground">{t('ai.chatHistory.messageCap.unit')}</span>
                 </div>
               </SettingRow>
+              <SettingRow
+                anchorId="ai-chat-history-auto-llm-title"
+                label={t('ai.chatHistory.autoLlmTitle')}
+                description={t('ai.chatHistory.autoLlmTitle.description')}
+              >
+                <Toggle
+                  checked={autoLlmTitle}
+                  onChange={setAutoLlmTitle}
+                  ariaLabel={t('ai.chatHistory.autoLlmTitle')}
+                />
+              </SettingRow>
+              {autoLlmTitle && (
+                <SettingRow
+                  anchorId="ai-chat-history-title-model"
+                  label={t('ai.chatHistory.titleModel')}
+                  description={t('ai.chatHistory.titleModel.description')}
+                >
+                  <TitleModelPicker
+                    providers={providers}
+                    activeProviderId={activeProviderId}
+                    activeModelId={activeModelId}
+                    agentProviderMap={agentProviderMap}
+                    agentModelMap={agentModelMap}
+                    value={titleModel}
+                    onChange={setTitleModel}
+                    t={t}
+                  />
+                </SettingRow>
+              )}
             </SettingCard>
           </SettingsSection>
 
@@ -1474,6 +1542,8 @@ const SettingsAITab: React.FC<SettingsAITabProps> = ({
             setResponseIdleTimeout={setResponseIdleTimeout}
             maxIterations={maxIterations}
             setMaxIterations={setMaxIterations}
+            toolOutputMaxChars={toolOutputMaxChars}
+            setToolOutputMaxChars={setToolOutputMaxChars}
           />
           <PermissionGrantsSettings
             grants={permissionGrants}

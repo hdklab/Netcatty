@@ -14,7 +14,7 @@ import { useWindowControls } from "../application/state/useWindowControls";
 import { useUpdateCheck } from "../application/state/useUpdateCheck";
 import { I18nProvider, useI18n } from "../application/i18n/I18nProvider";
 import { sanitizePortForwardingRulesForSync } from "../application/syncPayload";
-import type { AppLockGateRenderContext } from "./AppLockGate";
+import { ReportRendererReady, type AppLockGateRenderContext } from "./AppLockGate";
 import { toast } from "./ui/toast";
 import { SettingsTabContent } from "./settings/settings-ui";
 import { SettingsFocusProvider, useSettingsFocus } from "./settings/SettingsFocusContext";
@@ -30,6 +30,7 @@ import { PluginContributionHost } from "./plugins/PluginContributionHost";
 import { PluginPermissionHost } from "./plugins/PluginPermissionHost";
 import { matchesKeyBinding } from "../domain/models";
 import { isPrimaryModifierWBinding } from "../application/state/windowCommandClose";
+import { getSettingsWindowClassName } from "./settings/settingsWindowChrome";
 
 const LazySettingsApplicationTab = lazy(() => import("./SettingsApplicationTab"));
 const LazySettingsAppearanceTab = lazy(() => import("./settings/tabs/SettingsAppearanceTab"));
@@ -247,6 +248,8 @@ const SettingsAITabContainer: React.FC = () => {
                 setResponseIdleTimeout={aiState.setResponseIdleTimeout}
                 maxIterations={aiState.maxIterations}
                 setMaxIterations={aiState.setMaxIterations}
+                toolOutputMaxChars={aiState.toolOutputMaxChars}
+                setToolOutputMaxChars={aiState.setToolOutputMaxChars}
                 aiSessionMessageCap={aiState.aiSessionMessageCap}
                 setAiSessionMessageCap={aiState.setAiSessionMessageCap}
                 webSearchConfig={aiState.webSearchConfig}
@@ -255,6 +258,12 @@ const SettingsAITabContainer: React.FC = () => {
                 setQuickMessages={aiState.setQuickMessages}
                 showTerminalSelectionAIAction={aiState.showTerminalSelectionAIAction}
                 setShowTerminalSelectionAIAction={aiState.setShowTerminalSelectionAIAction}
+                autoLlmTitle={aiState.autoLlmTitle}
+                setAutoLlmTitle={aiState.setAutoLlmTitle}
+                titleModel={aiState.titleModel}
+                setTitleModel={aiState.setTitleModel}
+                agentProviderMap={aiState.agentProviderMap}
+                agentModelMap={aiState.agentModelMap}
             />
         </AITabErrorBoundary>
     );
@@ -436,7 +445,7 @@ const SettingsPageContent: React.FC<{ settings: SettingsState; appLock?: AppLock
 
     return (
         <>
-        <div className="settings-window h-screen flex flex-col bg-background text-foreground font-sans">
+        <div className={getSettingsWindowClassName(isMac)}>
             <div className="shrink-0 border-b border-border app-drag">
                 <div className="flex items-center justify-between px-4 pt-3">
                     {isMac && <div className="h-6" />}
@@ -551,6 +560,7 @@ const SettingsPageContent: React.FC<{ settings: SettingsState; appLock?: AppLock
                     {mountedTabs.has("appearance") && (
                         <SettingsLazyTab value="appearance">
                             <LazySettingsAppearanceTab
+                                pluginRuntimeAvailable={pluginRuntimeAvailable}
                                 theme={settings.theme}
                                 resolvedTheme={settings.resolvedTheme}
                                 setTheme={settings.setTheme}
@@ -578,6 +588,8 @@ const SettingsPageContent: React.FC<{ settings: SettingsState; appLock?: AppLock
                                 setShowSftpTab={settings.setShowSftpTab}
                                 showHostTreeSidebar={settings.showHostTreeSidebar}
                                 setShowHostTreeSidebar={settings.setShowHostTreeSidebar}
+                                removeTopTabsDragArea={settings.removeTopTabsDragArea}
+                                setRemoveTopTabsDragArea={settings.setRemoveTopTabsDragArea}
                                 windowOpacity={settings.windowOpacity}
                                 setWindowOpacity={settings.setWindowOpacity}
                                 windowBackgroundBlur={settings.windowBackgroundBlur}
@@ -685,6 +697,8 @@ const SettingsPageContent: React.FC<{ settings: SettingsState; appLock?: AppLock
                                 setSshDeepLinkEnabled={settings.setSshDeepLinkEnabled}
                                 jmsDeepLinkEnabled={settings.jmsDeepLinkEnabled}
                                 setJmsDeepLinkEnabled={settings.setJmsDeepLinkEnabled}
+                                jumpServerRdpLaunchMode={settings.jumpServerRdpLaunchMode}
+                                setJumpServerRdpLaunchMode={settings.setJumpServerRdpLaunchMode}
                                 explorerContextMenuEnabled={settings.explorerContextMenuEnabled}
                                 setExplorerContextMenuEnabled={settings.setExplorerContextMenuEnabled}
                                 explorerContextMenuSupported={settings.explorerContextMenuSupported}
@@ -745,6 +759,7 @@ export default function SettingsPage({
         <I18nProvider locale={settings.uiLanguage}>
             <SettingsFocusProvider>
                 <SettingsPageContent settings={settings} appLock={appLock} />
+                <ReportRendererReady />
             </SettingsFocusProvider>
         </I18nProvider>
     );

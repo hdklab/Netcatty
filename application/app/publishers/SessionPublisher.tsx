@@ -53,6 +53,7 @@ export function SessionPublisher({ persistSessionRestore, children }: SessionPub
     createLocalTerminal,
     createSerialSession,
     connectToHost,
+    connectToHostRemoteDesktop,
     updateSessionStatus,
     updateSessionFontSize,
     clearSessionFontSizeOverride,
@@ -87,6 +88,7 @@ export function SessionPublisher({ persistSessionRestore, children }: SessionPub
     updateSessionRestoreCwd,
     getSessionRestoreCwd,
     updateSessionDynamicTitle,
+    updateSessionPromptHost,
     updateSessionCodingCliProvider,
   } = session;
 
@@ -141,6 +143,7 @@ export function SessionPublisher({ persistSessionRestore, children }: SessionPub
     createLocalTerminal,
     createSerialSession,
     connectToHost,
+    connectToHostRemoteDesktop,
     updateSessionStatus,
     updateSessionFontSize,
     clearSessionFontSizeOverride,
@@ -175,6 +178,7 @@ export function SessionPublisher({ persistSessionRestore, children }: SessionPub
     updateSessionRestoreCwd,
     getSessionRestoreCwd,
     updateSessionDynamicTitle,
+    updateSessionPromptHost,
     updateSessionCodingCliProvider,
   }), [
     addSessionToWorkspace,
@@ -189,6 +193,7 @@ export function SessionPublisher({ persistSessionRestore, children }: SessionPub
     closeSessions,
     closeWorkspace,
     connectToHost,
+    connectToHostRemoteDesktop,
     copySession,
     copyWorkspace,
     createLocalTerminal,
@@ -229,6 +234,7 @@ export function SessionPublisher({ persistSessionRestore, children }: SessionPub
     toggleWorkspaceViewMode,
     updateSessionCodingCliProvider,
     updateSessionDynamicTitle,
+    updateSessionPromptHost,
     updateSessionFontSize,
     updateSessionRestoreCwd,
     updateSessionStatus,

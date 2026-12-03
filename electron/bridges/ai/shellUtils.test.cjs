@@ -192,6 +192,45 @@ test("isDefaultPosixPromptLine matches classic user@host prompts", () => {
   assert.equal(isDefaultPosixPromptLine(""), false);
 });
 
+test("recognizes bracketed time prompts without a hostname and preserves trailing space", () => {
+  for (const prompt of [
+    "[root 12:04:23 ~]$",
+    "[root 12:04:23 ~]$ ",
+    "[alice 00:00:00 /var/log]# ",
+    "[alice-admin 23:59:59 ~/src]$ ",
+  ]) {
+    assert.equal(isDefaultPosixPromptLine(prompt), true, prompt);
+    assert.equal(extractTrailingIdlePrompt(`welcome\r\n${prompt}`), prompt, prompt);
+  }
+});
+
+test("recognizes bracketed host/path prompts without a time field and preserves trailing space", () => {
+  for (const prompt of [
+    "[core-ssh ~]$",
+    "[core-ssh ~]$ ",
+    "[core-ssh /config]$",
+    "[core-ssh homeassistant]$",
+    "[core-ssh ~]#",
+    "[root ~]$",
+  ]) {
+    assert.equal(isDefaultPosixPromptLine(prompt), true, prompt);
+    assert.equal(extractTrailingIdlePrompt(`welcome\r\n${prompt}`), prompt, prompt);
+  }
+});
+
+test("bracketed prompt recognition rejects pending input and loose single-word output", () => {
+  for (const line of [
+    "[root 12:04:23 ~]$ hostname",
+    "[root 12:04:23 ~]$ echo $",
+    "[core-ssh ~]$ date",
+    "[core-ssh ~]$ echo $",
+    "[word]$",
+  ]) {
+    assert.equal(isDefaultPosixPromptLine(line), false, line);
+    assert.equal(extractTrailingIdlePrompt(`welcome\r\n${line}`), "", line);
+  }
+});
+
 test("recognizes space-separated Bash idle prompts and preserves trailing whitespace", () => {
   for (const prompt of [
     "root@VM-Q7L4M8P2 ~ $",
@@ -386,6 +425,147 @@ test("extractTrailingIdlePrompt recognizes Powerlevel10k ❯ and preserves trail
   assert.equal(extractTrailingIdlePrompt("welcome\r\n~ ❯\r\n"), "");
 });
 
+test("isDefaultPosixPromptLine matches Powerline separator idle prompts", () => {
+  for (const prompt of [
+    " ubuntu@VM-0-10-ubuntu \uE0B0 /opt/xxxx \uE0B0 ",
+    "\uE0B2 ubuntu@VM-0-10-ubuntu \uE0B0 /opt/xxxx \uE0B0 ",
+    "ubuntu@VM-0-10-ubuntu\uE0B0 /opt/xxxx\uE0B0",
+    "user@host\uE0B0 ",
+    "~\uE0B0 ",
+    "~/src \uE0B0 ",
+    "/opt/xxxx\uE0B0 ",
+    ...Array.from({ length: 8 }, (_, i) => `~/src ${String.fromCharCode(0xE0B0 + i)} `),
+  ]) {
+    assert.equal(isDefaultPosixPromptLine(prompt), true, prompt);
+    assert.equal(extractTrailingIdlePrompt(`welcome\r\n${prompt}`), prompt, prompt);
+  }
+});
+
+test("Powerline recognition matches Oh My Posh dracula username-only idle prompts", () => {
+  for (const prompt of [
+    "\uE0B6 root \uE0B0 ~ \uE0B0 \u2665 14:43 \uE0B0",
+    "\uE0B6root\uE0B0~\uE0B0\u2665 14:43\uE0B0",
+    "\uE0B6 \uF49C root \uE0B0 ~ \uE0B0 \u2665 14:43 \uE0B0",
+    "\uE0B6\uF49Croot\uE0B0~\uE0B0\u2665 14:43\uE0B0",
+    "root \uE0B0 ~ \uE0B0 \u2665 14:43 \uE0B0",
+    "\uE0B6\uE0B6 root \uE0B0 /opt/src \uE0B0 git:main \uE0B0",
+  ]) {
+    for (const suffix of ["", " "]) {
+      const visiblePrompt = `${prompt}${suffix}`;
+      assert.equal(isDefaultPosixPromptLine(visiblePrompt), true, visiblePrompt);
+      assert.equal(extractTrailingIdlePrompt(`welcome\r\n${visiblePrompt}`), visiblePrompt, visiblePrompt);
+    }
+    for (const input of [" ls", "echo"]) {
+      const line = `${prompt}${input}`;
+      assert.equal(isDefaultPosixPromptLine(line), false, line);
+      assert.equal(extractTrailingIdlePrompt(`welcome\r\n${line}`), "", line);
+    }
+  }
+});
+
+test("Powerline recognition rejects pending input, bare separators, and other PUA endings", () => {
+  for (const line of [
+    " ubuntu@VM-0-10-ubuntu \uE0B0 /opt/xxxx \uE0B0 ls",
+    "\uE0B2 ubuntu@VM-0-10-ubuntu \uE0B0 /opt/xxxx \uE0B0 echo hi",
+    "ubuntu@VM-0-10-ubuntu\uE0B0 /opt/xxxx\uE0B0ls",
+    "~/src \uE0B0 echo hi",
+    "proj \uE0B0 ",
+    "copied output \uE0B0 ",
+    "\uE0B6 copied output \uE0B0 ~ \uE0B0 ",
+    "\uE0B6 root \uE0B0 proj \uE0B0 ",
+    "\uE0B6 root ~ \uE0B0 ",
+    "\uE0B6 \uF49C\uF49C\uF49C\uF49C\uF49C root \uE0B0 ~ \uE0B0 ",
+    "\uE0B6\uE0B0\uE0B7 ",
+    " ubuntu@VM-0-10-ubuntu  /opt/xxxx ",
+    ...Array.from({ length: 8 }, (_, i) => String.fromCharCode(0xE0B0 + i))
+      .flatMap(separator => [separator, `${separator} `]),
+    ...[0xE000, 0xE0AF, 0xE0B8, 0xF000, 0xF8FF]
+      .flatMap(code => [
+        `~/src ${String.fromCharCode(code)} `,
+        `\uE0B6 root \uE0B0 ~ \uE0B0 \u2665 14:43 ${String.fromCharCode(code)} `,
+      ]),
+  ]) {
+    assert.equal(isDefaultPosixPromptLine(line), false, line);
+    assert.equal(extractTrailingIdlePrompt(`welcome\r\n${line}`), "", line);
+  }
+});
+
+test("Powerline recognition preserves existing idle prompt recognition", () => {
+  for (const prompt of ["~ ❯", "user@host ~ ❯", "user@host:~$"]) {
+    assert.equal(isDefaultPosixPromptLine(prompt), true, prompt);
+    assert.equal(extractTrailingIdlePrompt(prompt), prompt, prompt);
+  }
+  const twoLinePrompt = "[demo@example-host ~]\n$";
+  assert.equal(extractTrailingIdlePrompt(twoLinePrompt), twoLinePrompt);
+});
+
+test("isDefaultPosixPromptLine matches short decorative prefixes and keeps the full prompt", () => {
+  for (const prompt of [
+    "root@testhost:~# ",
+    " root@testhost \uE0B0 ~ \uE0B0 ",
+    "\u26A1 root@testhost:~# ",
+    "\u26A1 root@testhost:~#",
+    " \u26A1 root@testhost:~# ",
+    "\u26A1\uFE0F root@testhost:~# ",
+    "\u26A1\uFE0E root@testhost:~# ",
+    " \u26A1 root@testhost \uE0B0 ~ \uE0B0 ",
+    "(venv) \u26A1 root@testhost:~# ",
+    "\u26A1\u26A1\u26A1\u26A1 root@testhost:~# ",
+    "\u{1F680}\u{1F680}\u{1F680}\u{1F680} root@testhost:~# ",
+  ]) {
+    assert.equal(isDefaultPosixPromptLine(prompt), true, prompt);
+    assert.equal(extractTrailingIdlePrompt(`welcome\r\n${prompt}`), prompt, prompt);
+  }
+});
+
+test("stacked decorative prefixes preserve the full extracted and tracked prompt", () => {
+  for (const prompt of [
+    ...["\u2718", "\u2714", "\u2717", "\u2713"].flatMap(status => [
+      `${status} \u26A1 root@testhost:~# `,
+      `${status} \u26A1 root@testhost:~#`,
+      `${status} \u26A1 root@testhost \uE0B0 ~ \uE0B0 `,
+      `(venv) ${status} \u26A1 user@host:~# `,
+      `${status} \u279C  netcatty`,
+      `${status} \u279C  netcatty `,
+      `${status} \u279C ~ git:(main) \u2717`,
+      `(venv) ${status} \u279C  netcatty git:(main) \u2713 `,
+    ]),
+    "\u2718 \u2714 \u26A1 root@testhost:~# ",
+    "\u2718 \u2714 \u279C  netcatty ",
+  ]) {
+    assert.equal(isDefaultPosixPromptLine(prompt), true, prompt);
+    assert.equal(extractTrailingIdlePrompt(`welcome\r\n${prompt}`), prompt, prompt);
+    const session = {};
+    trackSessionIdlePrompt(session, `welcome\r\n${prompt}`);
+    assert.equal(session.lastIdlePrompt, prompt, prompt);
+    assert.equal(getFreshIdlePrompt(session), prompt, prompt);
+  }
+});
+
+test("decorative prefix recognition rejects pending input and non-decorative prefixes", () => {
+  for (const line of [
+    "\u26A1 root@testhost:~# echo hi",
+    " \u26A1 root@testhost \uE0B0 ~ \uE0B0  ls",
+    "\u2718 \u26A1 root@testhost:~# echo hi",
+    "\u2718 \u26A1 root@testhost \uE0B0 ~ \uE0B0  ls",
+    ...["\u2718", "\u2714", "\u2717", "\u2713"].flatMap(status => [
+      `${status} \u279C  netcatty ls`,
+      `(venv) ${status} \u279C  netcatty git:(main) \u2713 ls`,
+    ]),
+    "\u2718 \u2714 \u279C  netcatty ls",
+    "OK root@testhost:~# ",
+    "yes root@testhost:~# ",
+    "git:(main) root@testhost:~# ",
+    "\u26A1\u26A1\u26A1\u26A1\u26A1 root@testhost:~# ",
+    "\u{1F680}\u{1F680}\u{1F680}\u{1F680}\u{1F680} root@testhost:~# ",
+    ...["\u00E9", "\u4E2D", "\u0661", "_", "@", ":", "#", "$", "\\", "/", ">", "[", "]", "(", ")", "."]
+      .map(prefix => `${prefix} root@testhost:~# `),
+  ]) {
+    assert.equal(isDefaultPosixPromptLine(line), false, line);
+    assert.equal(extractTrailingIdlePrompt(`welcome\r\n${line}`), "", line);
+  }
+});
+
 test("trackSessionIdlePrompt and getFreshIdlePrompt accept a Powerlevel10k ❯ prompt", () => {
   const session = {};
   trackSessionIdlePrompt(session, "Last login...\r\n~ ❯ ");
@@ -488,6 +668,20 @@ test("extracts a trailing RHEL-family bracketed idle prompt", () => {
   assert.equal(extractTrailingIdlePrompt("welcome\r\nroot@host ~#"), "");
 });
 
+test("extractTrailingIdlePrompt recognizes an ANSI-colored bracketed time prompt", () => {
+  assert.equal(
+    extractTrailingIdlePrompt("welcome\r\n[\x1b[1;34mroot \x1b[1;36m12:04:23 \x1b[1;32m~\x1b[0m]$ "),
+    "[root 12:04:23 ~]$ ",
+  );
+});
+
+test("extractTrailingIdlePrompt recognizes an ANSI-colored bracketed host/path prompt", () => {
+  assert.equal(
+    extractTrailingIdlePrompt("welcome\r\n[\x1b[1;34mcore-ssh \x1b[1;32m~\x1b[0m]$ "),
+    "[core-ssh ~]$ ",
+  );
+});
+
 test("extractTrailingIdlePrompt recognizes a two-line user@host then bare $/# PS1", () => {
   // export PS1="\u@\h: \w\n$ " paints the host line, then a lone "$ ".
   // The cached prompt must keep both lines so a lone "$" cannot satisfy endsWith.
@@ -518,6 +712,76 @@ test("extractTrailingIdlePrompt recognizes a two-line user@host then bare $/# PS
   assert.equal(isDefaultPosixPromptLine("#"), false);
   assert.equal(isDefaultPosixPromptLine("$ "), false);
   assert.equal(isDefaultPosixPromptLine("# "), false);
+});
+
+test("recognizes a decorated two-line host prompt as idle", () => {
+  const prompt = "[root@k8s-10-1-64-1 ~] br0 = 10.1.64.1\n# ";
+  assert.equal(
+    extractTrailingIdlePrompt(`command output\r\n${prompt}`),
+    prompt,
+  );
+
+  const session = {};
+  trackSessionIdlePrompt(session, `Last login...\r\n${prompt}`);
+  assert.equal(getFreshIdlePrompt(session), prompt);
+});
+
+test("recognizes a decorated two-line host prompt followed by a newline", () => {
+  const prompt = "[root@k8s-10-1-64-1 ~] br0 = 10.1.64.1\n#";
+  for (const [lineEnding, normalizedLineEnding] of [["\n", "\n"], ["\r\n", "\n\n"]]) {
+    assert.equal(
+      extractTrailingIdlePrompt(`command output\r\n${prompt}${lineEnding}`),
+      `${prompt}${normalizedLineEnding}`,
+    );
+
+    const session = {};
+    trackSessionIdlePrompt(session, `Last login...\r\n${prompt}${lineEnding}`);
+    assert.equal(getFreshIdlePrompt(session), `${prompt}${normalizedLineEnding}`);
+  }
+});
+
+test("recognizes a decorated two-line host prompt redrawn across multiple bare markers", () => {
+  const output = [
+    "Last login: Mon Nov 23 16:01:46 2026 from 10.1.64.108\r\r\n",
+    "[\x1b[1;32mroot\x1b[m\x1b[1;33m@\x1b[m\x1b[1;35mk8s-10-1-64-1\x1b[m \x1b[4m~\x1b[m] \x1b[1;36mbr0 = 10.1.64.1\x1b[m\r\r\n",
+    "# \r\x1b[K# \r\x1b[K# \r\x1b[K# \r\x1b[K# ",
+  ].join("");
+  const expected =
+    "[root@k8s-10-1-64-1 ~] br0 = 10.1.64.1\n\n\n# \n# \n# \n# \n# ";
+
+  assert.equal(extractTrailingIdlePrompt(output), expected);
+
+  const session = {};
+  trackSessionIdlePrompt(session, output);
+  assert.equal(getFreshIdlePrompt(session), expected);
+});
+
+test("keeps JumpServer menu prompts out of POSIX shell readiness", () => {
+  for (const prompt of ["Opt> ", "[Host]> "]) {
+    assert.equal(isDefaultPosixPromptLine(prompt), false, prompt);
+    assert.equal(extractTrailingIdlePrompt(`menu output\r\n${prompt}`), "", prompt);
+
+    const session = {};
+    trackSessionIdlePrompt(session, `menu output\r\n${prompt}`);
+    assert.equal(getFreshIdlePrompt(session), "", prompt);
+    assert.equal(getVisibleIdlePrompt(session), "", prompt);
+  }
+});
+
+test("does not recognize arbitrary or sensitive text before a bare marker", () => {
+  assert.equal(extractTrailingIdlePrompt("copied output\n# "), "");
+  assert.equal(extractTrailingIdlePrompt("Password:\n# "), "");
+});
+
+test("does not recognize host-like text embedded in copied output before a bare marker", () => {
+  for (const output of [
+    "see [root@prod] logs\n# ",
+    "[root@prod] copied output\n# ",
+    "root@prod output\n# ",
+    "[root@prod] version = 1.2\n# ",
+  ]) {
+    assert.equal(extractTrailingIdlePrompt(output), "", output);
+  }
 });
 
 test("trackSessionIdlePrompt and getFreshIdlePrompt accept a two-line user@host PS1", () => {
@@ -1233,6 +1497,22 @@ test("trackSessionIdlePrompt and getFreshIdlePrompt accept an Oracle/RHEL bracke
   assert.equal(getFreshIdlePrompt(bracketedPath), "[user@host My [Project]]$ ");
 });
 
+test("trackSessionIdlePrompt and getFreshIdlePrompt accept a bracketed time prompt", () => {
+  const session = {};
+  const prompt = "[root 12:04:23 ~]$ ";
+  assert.equal(trackSessionIdlePrompt(session, `Last login...\r\n${prompt}`), prompt);
+  assert.equal(session.lastIdlePrompt, prompt);
+  assert.equal(getFreshIdlePrompt(session), prompt);
+});
+
+test("trackSessionIdlePrompt and getFreshIdlePrompt accept a bracketed host/path prompt", () => {
+  const session = {};
+  const prompt = "[core-ssh ~]$ ";
+  assert.equal(trackSessionIdlePrompt(session, `Last login...\r\n${prompt}`), prompt);
+  assert.equal(session.lastIdlePrompt, prompt);
+  assert.equal(getFreshIdlePrompt(session), prompt);
+});
+
 test("visible idle prompt survives a PSReadLine erase that leaves the raw tail dirty", () => {
   // PSReadLine echoes the pending-input clear prefix (`ggd2147483647d` / `i`),
   // then homes the cursor and erases those keys with CSI. stripAnsi drops the
@@ -1549,4 +1829,144 @@ test("OSC 133 lifecycle state survives rolling-tail eviction without reviving ol
   assert.equal(session.osc133Ready, true);
   assert.equal(getFreshIdlePrompt(session), "");
   assert.equal(getVisibleIdlePrompt(session), "");
+});
+
+
+// ── macOS `sudo -i` root prompt (`host:dir user#`) — issue #4195 ──
+
+test("isDefaultPosixPromptLine matches macOS sudo -i root prompts (host:dir user#)", () => {
+  for (const prompt of [
+    "ChrisdeMacBook-Air:~ root#",
+    "host:/var/root root#",
+    "MacBook-Pro:/var/root root#",
+    "ChrisdeMacBook-Air:~ admin$",
+  ]) {
+    assert.equal(isDefaultPosixPromptLine(prompt), true, prompt);
+  }
+});
+
+test("extractTrailingIdlePrompt recognizes a macOS root prompt (incl. ANSI) and preserves trailing whitespace", () => {
+  assert.equal(
+    extractTrailingIdlePrompt("Password:\r\nSorry, try again.\r\nChrisdeMacBook-Air:~ root#"),
+    "ChrisdeMacBook-Air:~ root#",
+  );
+  assert.equal(
+    extractTrailingIdlePrompt("Last login...\r\nChrisdeMacBook-Air:~ root# "),
+    "ChrisdeMacBook-Air:~ root# ",
+  );
+  // ANSI colour wrappers are removed by stripAnsi before shape matching.
+  assert.equal(
+    extractTrailingIdlePrompt(
+      "Password:\r\n\x1b[01;32mChrisdeMacBook-Air\x1b[00m:\x1b[01;34m~\x1b[00m root#",
+    ),
+    "ChrisdeMacBook-Air:~ root#",
+  );
+  // A prompt followed by input, or followed by a newline, is not idle.
+  assert.equal(extractTrailingIdlePrompt("ChrisdeMacBook-Air:~ root# echo hi"), "");
+  assert.equal(extractTrailingIdlePrompt("ChrisdeMacBook-Air:~ root#\r\n"), "");
+});
+
+test("trackSessionIdlePrompt and getFreshIdlePrompt accept a macOS root prompt, then expire on new output", () => {
+  const session = {};
+  trackSessionIdlePrompt(session, "Password:\r\nSorry, try again.\r\nChrisdeMacBook-Air:~ root# ");
+  assert.equal(session.lastIdlePrompt, "ChrisdeMacBook-Air:~ root# ");
+  assert.equal(getFreshIdlePrompt(session), "ChrisdeMacBook-Air:~ root# ");
+  assert.equal(getVisibleIdlePrompt(session), "ChrisdeMacBook-Air:~ root# ");
+
+  // A command being echoed breaks the endsWith chain -> no longer fresh.
+  trackSessionIdlePrompt(session, "uname -a");
+  assert.equal(getFreshIdlePrompt(session), "");
+  assert.equal(getVisibleIdlePrompt(session), "");
+
+  trackSessionIdlePrompt(session, "\r\nDarwin ... arm64\r\nChrisdeMacBook-Air:~ root# ");
+  assert.equal(getFreshIdlePrompt(session), "ChrisdeMacBook-Air:~ root# ");
+  assert.equal(getVisibleIdlePrompt(session), "ChrisdeMacBook-Air:~ root# ");
+});
+
+test("macOS root prompt recognition preserves prior classifications and rejects look-alikes", () => {
+  // No regression: the user's zsh prompt is still idle-ready.
+  assert.equal(isDefaultPosixPromptLine("zhangdanting@ChrisdeMacBook-Air ~ %"), true);
+  assert.equal(
+    extractTrailingIdlePrompt("welcome\r\nzhangdanting@ChrisdeMacBook-Air ~ %"),
+    "zhangdanting@ChrisdeMacBook-Air ~ %",
+  );
+  // `Password:` / `Sorry, try again.` must stay NOT ready: the shell is blocked
+  // on secret input, so the bridge must never type into it.
+  for (const line of ["Password:", "Sorry, try again."]) {
+    assert.equal(isDefaultPosixPromptLine(line), false, line);
+    assert.equal(extractTrailingIdlePrompt(`welcome\r\n${line}`), "", line);
+  }
+  // Shapes owned by existing patterns are unchanged.
+  assert.equal(isDefaultPosixPromptLine("host:~#"), true);        // ALPINE (no user segment)
+  assert.equal(isDefaultPosixPromptLine("user@host:~#"), true);   // POSIX
+  assert.equal(isDefaultPowerShellPromptLine("PS C:\\>"), true);  // PowerShell
+  assert.equal(isDefaultPosixPromptLine("PS C:\\>"), false);      // untouched
+  // Program-output look-alikes: trailing `%` / extra text / pending input.
+  for (const line of [
+    "ChrisdeMacBook-Air:~ root# 47%",
+    "ChrisdeMacBook-Air:~ root# building 47%",
+    "ChrisdeMacBook-Air:~ root# echo hi",
+    "deploy: release 100% root#",
+  ]) {
+    assert.equal(isDefaultPosixPromptLine(line), false, line);
+    assert.equal(extractTrailingIdlePrompt(`welcome\r\n${line}`), "", line);
+  }
+});
+
+test("the macOS root pattern is pure-shape and disjoint from existing whitelist shapes (no double-count)", () => {
+  // Same shape as MACOS_ROOT_PROMPT_PATTERN; kept local to assert that the new
+  // pattern does not also claim shapes already owned by ALPINE / POSIX / ZSH /
+  // CMD / PowerShell / P10K / OMZ (the whitelist is a boolean OR, so overlap
+  // would be a latent double-count even though readiness is unchanged).
+  const root = /^[A-Za-z0-9_][A-Za-z0-9_.-]*:(?:~|\/|[^\s:#$>\\]+)\s+[A-Za-z0-9_.-]+[#$]$/;
+  for (const line of [
+    "host:~#",                                  // ALPINE, no ` user` segment
+    "host:/tmp#",                               // ALPINE
+    "user@host:~#",                             // POSIX
+    "zhangdanting@ChrisdeMacBook-Air ~ %",      // ZSH
+    "PS C:\\>",                                 // PowerShell
+    "C:\\>",                                    // CMD
+    "~ ❯",                                      // P10K
+    "➜  ~",                                     // OMZ
+    "C:\\Users\\alice>echo hello#",             // #4048: cmd prompt-with-input
+    "C:\\> dir#",                               // #4048: cmd prompt-with-input
+  ]) {
+    assert.equal(root.test(line), false, line);
+  }
+  for (const line of ["ChrisdeMacBook-Air:~ root#", "host:/var/root root#", "host:~ root$"]) {
+    assert.equal(root.test(line), true, line);
+  }
+});
+
+test("macOS root pattern rejects cmd drive-letter prompts with pending input (#4048)", () => {
+  // A `C:` drive prefix is NOT a hostname. These lines carry `\` / `>` and a
+  // trailing command, i.e. a prompt with unfinished input. They must NEVER be
+  // judged idle-ready: typing into them would corrupt the pending input.
+  for (const line of [
+    "C:\\Users\\alice>echo hello#",
+    "C:\\> dir#",
+    "D:\\data>type notes.txt#",
+    "host:foo>bar root#",       // `>` in the path segment
+    "host:foo\\bar root#",      // `\` in the path segment
+  ]) {
+    assert.equal(isDefaultPosixPromptLine(line), false, line);
+    assert.equal(extractTrailingIdlePrompt(`welcome\r\n${line}`), "", line);
+  }
+  // Valid macOS root prompts remain ready (no false-negative regression).
+  for (const prompt of [
+    "ChrisdeMacBook-Air:~ root#",
+    "host:/var/root root#",
+    "host:~ root$",
+  ]) {
+    assert.equal(isDefaultPosixPromptLine(prompt), true, prompt);
+  }
+  // Plain Windows prompts keep their own owners: POWERSHELL for `PS C:\>`,
+  // CMD for `C:\>`. Neither is claimed by the POSIX whitelist (no collision).
+  assert.equal(isDefaultPowerShellPromptLine("PS C:\\>"), true);
+  assert.equal(isDefaultPosixPromptLine("PS C:\\>"), false);
+  assert.equal(isDefaultCmdPromptLine("C:\\>"), true);
+  assert.equal(isDefaultPosixPromptLine("C:\\>"), false);
+  // Credential prompts stay not-ready.
+  assert.equal(isDefaultPosixPromptLine("Password:"), false);
+  assert.equal(extractTrailingIdlePrompt("welcome\r\nPassword:"), "");
 });

@@ -355,6 +355,7 @@ function getAutoUpdater() {
     // unconfigured, in which case nothing below ever contacts a feed.
     applySelfHostedFeedChange(autoUpdater);
     _autoUpdater = autoUpdater;
+    setupGlobalListeners();
     return autoUpdater;
   } catch (err) {
     console.error("[AutoUpdate] Failed to load electron-updater:", err?.message || err);
@@ -364,8 +365,9 @@ function getAutoUpdater() {
 
 /**
  * Register persistent global IPC event listeners for auto-download flow.
- * Called once in init(). Forwards electron-updater events to the renderer
- * even when no manual download was initiated.
+ * Called lazily the first time electron-updater is loaded so startup does not
+ * eagerly require electron-updater (141 modules / ~5.7 MiB) when unsupported
+ * or before an update check actually runs.
  */
 function setupGlobalListeners() {
   if (_listenersRegistered) return;
@@ -694,6 +696,9 @@ function cancelPendingInstall() {
 
 function init(deps) {
   _deps = deps;
+  // Load electron-updater at startup so the self-hosted feed replaces the
+  // provider baked into app-update.yml before the first check, and so the
+  // renderer receives updater events even without a manual download.
   setupGlobalListeners();
 }
 
@@ -724,6 +729,9 @@ function broadcastToAllWindows(channel, payload) {
 }
 
 function registerHandlers(ipcMain) {
+  if (!process.versions?.electron) {
+    getAutoUpdater();
+  }
   // ---- Check for updates ------------------------------------------------
   ipcMain.handle("netcatty:update:check", async () => {
     // Cancel any pending auto-check to prevent concurrent checkForUpdates()
@@ -946,9 +954,8 @@ function registerHandlers(ipcMain) {
   ipcMain.handle("netcatty:update:setAutoUpdate", (_event, { enabled }) => {
     const wasEnabled = _prevAutoDownloadEnabled;
     _prevAutoDownloadEnabled = !!enabled;
-    const updater = getAutoUpdater();
-    if (updater) {
-      updater.autoDownload = !!enabled;
+    if (_autoUpdater) {
+      _autoUpdater.autoDownload = !!enabled;
       console.log("[AutoUpdate] autoDownload set to:", !!enabled);
     }
     // Persist so the preference survives app restarts
