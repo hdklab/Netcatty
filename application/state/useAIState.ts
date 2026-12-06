@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { localStorageAdapter } from '../../infrastructure/persistence/localStorageAdapter';
+import { readTitleNamingPreference } from './titleNamingPreference';
 import {
   STORAGE_KEY_AI_HOST_PERMISSIONS,
   STORAGE_KEY_AI_SESSIONS,
@@ -10,6 +11,7 @@ import {
   STORAGE_KEY_AI_AGENT_PROVIDER_MAP,
   STORAGE_KEY_AI_AGENT_THINKING_MAP,
   STORAGE_KEY_CLOUD_SYNC_AI_SESSIONS,
+  STORAGE_KEY_UI_LANGUAGE,
 } from '../../infrastructure/config/storageKeys';
 import type {
   AIDraft,
@@ -18,6 +20,7 @@ import type {
   HostAIPermission,
   ChatMessage,
   AISessionScope,
+  ProviderConfig,
 } from '../../infrastructure/ai/types';
 import {
   activateDraftView,
@@ -105,6 +108,27 @@ import {
   resolveEffectiveTitleModelConfig,
 } from '../../domain/aiSessionTitle';
 import type { generateSessionLlmTitle as GenerateSessionLlmTitleFn } from '../../infrastructure/ai/sessionTitleGeneration';
+
+export type RegenerateSessionTitleResult =
+  | { status: 'updated'; title: string }
+  | { status: 'unchanged'; title: string }
+  | { status: 'busy' }
+  | { status: 'no-model' }
+  | { status: 'empty' }
+  | { status: 'error'; error: string };
+
+function readConfiguredUiLanguage(): string | undefined {
+  try {
+    const stored = localStorageAdapter.readString(STORAGE_KEY_UI_LANGUAGE);
+    if (stored && stored.trim()) return stored.trim();
+  } catch {
+    // Ignore storage read errors.
+  }
+  if (typeof navigator !== 'undefined' && typeof navigator.language === 'string' && navigator.language.trim()) {
+    return navigator.language.trim();
+  }
+  return undefined;
+}
 
 export interface UseAIStateOptions {
   /** Optional test injection for one-shot LLM title generation. */
@@ -326,7 +350,7 @@ export function useAIState(options?: UseAIStateOptions) {
   // Ref that always holds the latest sessions for use inside debounced callbacks
   const sessionsRef = useRef(sessions);
   useEffect(() => {
-    sessionsRef.current = sessions;
+    sessionsRef.current = latestAISessionsSnapshot ?? sessions;
   }, [sessions]);
   // Per-scope active session: keyed by `${scopeType}:${scopeTargetId}`
   const [activeSessionIdMap, setActiveSessionIdMapRaw] = useState<Record<string, string | null>>(() =>
@@ -448,7 +472,7 @@ export function useAIState(options?: UseAIStateOptions) {
   }, [sessions]);
 
   useEffect(() => {
-    setLatestAISessionsSnapshot(sessions);
+    if (latestAISessionsSnapshot === null) setLatestAISessionsSnapshot(sessions);
   }, [sessions]);
 
   useEffect(() => {
@@ -706,6 +730,19 @@ export function useAIState(options?: UseAIStateOptions) {
   const persistTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const mountedRef = useRef(true);
 
+  // Commit against the shared session snapshot at the time of the mutation.
+  // Only the render is batched. A title result or another message arriving
+  // in the same batch must see every earlier mutation, including other chats.
+  const mutateSessions = useCallback((update: (current: AISession[]) => AISession[]) => {
+    if (!mountedRef.current) return;
+    const current = latestAISessionsSnapshot ?? sessionsRef.current;
+    const next = update(current);
+    if (next === current) return;
+    setLatestAISessionsSnapshot(next);
+    sessionsRef.current = next;
+    setSessionsRaw(next);
+  }, []);
+
   const debouncedPersistSessions = useCallback(() => {
     if (persistTimerRef.current) clearTimeout(persistTimerRef.current);
     persistTimerRef.current = setTimeout(() => {
@@ -775,17 +812,16 @@ export function useAIState(options?: UseAIStateOptions) {
     if (plan.contextCompaction) {
       fork.contextCompaction = plan.contextCompaction;
     }
-    setSessionsRaw(prev => {
+    mutateSessions(prev => {
       // Keep the source alongside its branch within the existing history limit.
       const next = [fork, { ...source, updatedAt: now }, ...prev.filter(session => session.id !== source.id)];
-      setLatestAISessionsSnapshot(next);
       persistSessions(next);
       return next;
     });
     const scopeKey = `${fork.scope.type}:${fork.scope.targetId ?? ''}`;
     setActiveSessionId(scopeKey, fork.id);
     return fork;
-  }, [persistSessions, setActiveSessionId]);
+  }, [mutateSessions, persistSessions, setActiveSessionId]);
 
   const createSession = useCallback((
     scope: AISessionScope,
@@ -806,16 +842,15 @@ export function useAIState(options?: UseAIStateOptions) {
       updatedAt: now,
     };
     pendingCreatedSessionIdsRef.current.add(session.id);
-    setSessionsRaw(prev => {
+    mutateSessions(prev => {
       const next = [session, ...prev];
-      setLatestAISessionsSnapshot(next);
       persistSessions(next);
       return next;
     });
     const scopeKey = `${scope.type}:${scope.targetId ?? ''}`;
     setActiveSessionId(scopeKey, session.id);
     return session;
-  }, [defaultAgentId, persistSessions, setActiveSessionId]);
+  }, [mutateSessions, defaultAgentId, persistSessions, setActiveSessionId]);
 
   // Non-destructive "undo last turn": branch the session at the boundary
   // before the latest user message and keep the original in history intact.
@@ -839,17 +874,16 @@ export function useAIState(options?: UseAIStateOptions) {
     if (viewingScope) {
       branched.scope = { ...branched.scope, ...viewingScope };
     }
-    setSessionsRaw(prev => {
+    mutateSessions(prev => {
       // Keep both recently used chats within the existing history limit.
       const next = [branched, { ...source, updatedAt: branched.updatedAt }, ...prev.filter(session => session.id !== source.id)];
-      setLatestAISessionsSnapshot(next);
       persistSessions(next);
       return next;
     });
     const scopeKey = `${branched.scope.type}:${branched.scope.targetId ?? ''}`;
     setActiveSessionId(scopeKey, branched.id);
     return { sessionId: branched.id, restored: result.restored };
-  }, [persistSessions, setActiveSessionId]);
+  }, [mutateSessions, persistSessions, setActiveSessionId]);
 
   const deleteSession = useCallback((sessionId: string, scopeKey?: string) => {
     pendingCreatedSessionIdsRef.current.delete(sessionId);
@@ -863,9 +897,8 @@ export function useAIState(options?: UseAIStateOptions) {
       clearTimeout(persistTimerRef.current);
       persistTimerRef.current = null;
     }
-    setSessionsRaw(prev => {
+    mutateSessions(prev => {
       const next = prev.filter(s => s.id !== sessionId);
-      setLatestAISessionsSnapshot(next);
       persistSessions(next, [sessionId]);
       return next;
     });
@@ -894,7 +927,7 @@ export function useAIState(options?: UseAIStateOptions) {
         return next;
       });
     }
-  }, [persistSessions]);
+  }, [mutateSessions, persistSessions]);
 
   const deleteSessionsByTarget = useCallback((scopeType: 'terminal' | 'workspace', targetId: string) => {
     const removedSessionIds = sessionsRef.current
@@ -913,11 +946,10 @@ export function useAIState(options?: UseAIStateOptions) {
       clearTimeout(persistTimerRef.current);
       persistTimerRef.current = null;
     }
-    setSessionsRaw(prev => {
+    mutateSessions(prev => {
       const next = prev.filter(s => {
         return !(s.scope.type === scopeType && s.scope.targetId === targetId);
       });
-      setLatestAISessionsSnapshot(next);
       persistSessions(next, removedSessionIds);
       return next;
     });
@@ -932,7 +964,7 @@ export function useAIState(options?: UseAIStateOptions) {
       }
       return prev;
     });
-  }, [persistSessions]);
+  }, [mutateSessions, persistSessions]);
 
   const updateSessionTitle = useCallback((sessionId: string, title: string) => {
     // Manual rename supersedes any in-flight automatic title generation.
@@ -941,13 +973,12 @@ export function useAIState(options?: UseAIStateOptions) {
       titleAbortControllersRef.current.delete(sessionId);
       pendingTitleController.abort();
     }
-    setSessionsRaw(prev => {
+    mutateSessions(prev => {
       const next = prev.map(s => s.id === sessionId ? { ...s, title, updatedAt: Date.now() } : s);
-      setLatestAISessionsSnapshot(next);
       persistSessions(next);
       return next;
     });
-  }, [persistSessions]);
+  }, [mutateSessions, persistSessions]);
 
   /**
    * Auto-title a session if it still carries the placeholder title. Writes a
@@ -972,10 +1003,9 @@ export function useAIState(options?: UseAIStateOptions) {
     const fallback = buildFallbackTitle(text);
 
     // Phase 1: Atomically apply the deterministic fallback while still untitled.
-    setSessionsRaw((prev) => {
+    mutateSessions((prev) => {
       const result = applySessionTitleIfCurrent(prev, sessionId, fallback);
       if (!result.updated) return prev;
-      setLatestAISessionsSnapshot(result.sessions);
       persistSessions(result.sessions);
       return result.sessions;
     });
@@ -1014,6 +1044,13 @@ export function useAIState(options?: UseAIStateOptions) {
         : (text ? [{ role: 'user' as const, content: text }] : []);
       if (sourceMessages.length === 0) return;
 
+      const bridge = getAIBridge() as {
+        aiSyncProviders?: (providers: ProviderConfig[]) => Promise<unknown>;
+      } | undefined;
+      if (bridge?.aiSyncProviders && providersRef.current.length > 0) {
+        await bridge.aiSyncProviders(providersRef.current);
+      }
+
       const generateTitle = generateSessionTitleRef.current
         ?? (await import('../../infrastructure/ai/sessionTitleGeneration')).generateSessionLlmTitle;
 
@@ -1023,6 +1060,7 @@ export function useAIState(options?: UseAIStateOptions) {
           config: resolvedTitleConfig,
           chatSessionId: sessionId,
           signal: requestController.signal,
+          language: readConfiguredUiLanguage(),
         },
       );
 
@@ -1033,10 +1071,9 @@ export function useAIState(options?: UseAIStateOptions) {
       // Phase 2: Atomically promote the LLM title only if the session still
       // exists and still holds the exact fallback title applied in Phase 1.
       if (mountedRef.current) {
-        setSessionsRaw((prev) => {
+        mutateSessions((prev) => {
           const result = applySessionTitleIfCurrent(prev, sessionId, generated, fallback);
           if (!result.updated) return prev;
-          setLatestAISessionsSnapshot(result.sessions);
           persistSessions(result.sessions);
           return result.sessions;
         });
@@ -1059,18 +1096,25 @@ export function useAIState(options?: UseAIStateOptions) {
         titleAbortControllersRef.current.delete(sessionId);
       }
     }
-  }, [persistSessions]);
+  }, [mutateSessions, persistSessions]);
 
   /**
    * Explicitly regenerate an existing chat's title with the configured LLM
    * (session-history management: no placeholder gate). The old title is the
    * expected value, so a user rename during generation still wins.
    */
-  const regenerateSessionTitle = useCallback(async (sessionId: string): Promise<void> => {
-    if (!sessionId || titleAbortControllersRef.current.has(sessionId)) return;
+  const regenerateSessionTitle = useCallback(async (sessionId: string, expectedTitle?: string): Promise<RegenerateSessionTitleResult> => {
+    if (!sessionId || titleAbortControllersRef.current.has(sessionId)) {
+      return { status: 'busy' };
+    }
     const snapshot = latestAISessionsSnapshot ?? sessionsRef.current;
     const session = snapshot.find((s) => s.id === sessionId);
-    if (!session || session.messages.length === 0) return;
+    if (!session || session.messages.length === 0) {
+      return { status: 'empty' };
+    }
+    if (expectedTitle !== undefined && session.title !== expectedTitle) {
+      return { status: 'unchanged', title: session.title };
+    }
     const resolvedTitleConfig = resolveEffectiveTitleModelConfig({
       titleModel: titleModelRef.current,
       providers: providersRef.current,
@@ -1079,10 +1123,20 @@ export function useAIState(options?: UseAIStateOptions) {
       agentProviderMap: agentProviderMapRef.current,
       agentModelMap: agentModelMapRef.current,
     });
-    if (!resolvedTitleConfig) return;
+    if (!resolvedTitleConfig) {
+      return { status: 'no-model' };
+    }
+    const namingPreference = readTitleNamingPreference();
     const controller = new AbortController();
     titleAbortControllersRef.current.set(sessionId, controller);
+    let capturedError: unknown = null;
     try {
+      const bridge = getAIBridge() as {
+        aiSyncProviders?: (providers: ProviderConfig[]) => Promise<unknown>;
+      } | undefined;
+      if (bridge?.aiSyncProviders && providersRef.current.length > 0) {
+        await bridge.aiSyncProviders(providersRef.current);
+      }
       const generateTitle = generateSessionTitleRef.current
         ?? (await import('../../infrastructure/ai/sessionTitleGeneration')).generateSessionLlmTitle;
       const generated = await generateTitle(
@@ -1092,25 +1146,37 @@ export function useAIState(options?: UseAIStateOptions) {
           chatSessionId: sessionId,
           signal: controller.signal,
           fallbackOnFailure: false,
+          mode: 'history',
+          namingPreference,
+          language: readConfiguredUiLanguage(),
+          onError: (err) => { capturedError = err; },
         },
       );
-      if (controller.signal.aborted || !generated || generated === session.title) return;
-      const previousTitle = session.title;
-      const commit = (sessions: AISession[]) => {
-        const result = applySessionTitleIfCurrent(sessions, sessionId, generated, previousTitle);
-        if (!result.updated) return sessions;
-        setLatestAISessionsSnapshot(result.sessions);
-        persistSessions(result.sessions);
-        return result.sessions;
-      };
-      if (mountedRef.current) setSessionsRaw(commit);
-      else {
-        const result = commit(latestAISessionsSnapshot ?? getPersistedAiSessionsSnapshot());
-        emitAIStateChanged(STORAGE_KEY_AI_SESSIONS);
-        void result;
+      if (controller.signal.aborted) {
+        return { status: 'error', error: 'Aborted' };
       }
-    } catch {
-      // Title generation never throws; keep the existing title on failure.
+      if (!generated) {
+        const message = capturedError instanceof Error
+          ? capturedError.message
+          : (capturedError ? String(capturedError) : 'Model returned an empty title');
+        return { status: 'error', error: message };
+      }
+      const current = latestAISessionsSnapshot ?? (mountedRef.current ? sessionsRef.current : getPersistedAiSessionsSnapshot());
+      const currentSession = current.find((item) => item.id === sessionId);
+      if (!currentSession) return { status: 'empty' };
+      const result = applySessionTitleIfCurrent(current, sessionId, generated, session.title);
+      if (!result.updated) return { status: 'unchanged', title: currentSession.title };
+      setLatestAISessionsSnapshot(result.sessions);
+      persistSessions(result.sessions);
+      if (mountedRef.current) {
+        sessionsRef.current = result.sessions;
+        setSessionsRaw(result.sessions);
+      }
+      emitAIStateChanged(STORAGE_KEY_AI_SESSIONS);
+      return { status: 'updated', title: generated };
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      return { status: 'error', error: message };
     } finally {
       if (titleAbortControllersRef.current.get(sessionId) === controller) {
         titleAbortControllersRef.current.delete(sessionId);
@@ -1136,7 +1202,7 @@ export function useAIState(options?: UseAIStateOptions) {
       latestAIActiveSessionMapSnapshot
         ?? localStorageAdapter.read<Record<string, string | null>>(STORAGE_KEY_AI_ACTIVE_SESSION_MAP)
         ?? {};
-    setSessionsRaw(prev => {
+    mutateSessions(prev => {
       const next = prev.map(s => {
         if (s.id !== sessionId) return s;
         const { scopeDangling: _cleared, ...rest } = s;
@@ -1161,7 +1227,6 @@ export function useAIState(options?: UseAIStateOptions) {
           updatedAt: Date.now(),
         } as AISession;
       });
-      setLatestAISessionsSnapshot(next);
       persistSessions(next);
       return next;
     });
@@ -1198,7 +1263,7 @@ export function useAIState(options?: UseAIStateOptions) {
         sessionId,
       ),
     );
-  }, [persistSessions, setPanelViewByScope]);
+  }, [mutateSessions, persistSessions, setPanelViewByScope]);
 
   // Manual durability escape hatch (issue #4015 follow-up): export the
   // current store to a user-chosen JSON file, or import one back in.
@@ -1254,17 +1319,16 @@ export function useAIState(options?: UseAIStateOptions) {
   }, []);
 
   const updateSessionExternalSessionId = useCallback((sessionId: string, externalSessionId: string | undefined) => {
-    setSessionsRaw(prev => {
+    mutateSessions(prev => {
       const next = prev.map(s => (
         s.id === sessionId
           ? { ...s, externalSessionId, updatedAt: Date.now() }
           : s
       ));
-      setLatestAISessionsSnapshot(next);
       debouncedPersistSessions();
       return next;
     });
-  }, [debouncedPersistSessions]);
+  }, [mutateSessions, debouncedPersistSessions]);
 
   // Local-only retention. Synced history must match the full-history storage
   // policy. The in-memory bound follows the user-configurable per-session cap
@@ -1276,7 +1340,7 @@ export function useAIState(options?: UseAIStateOptions) {
   const addMessageToSession = useCallback((sessionId: string, message: ChatMessage) => {
     const syncEnabled = localStorageAdapter.read<{ enabled?: boolean }>(STORAGE_KEY_CLOUD_SYNC_AI_SESSIONS)?.enabled === true;
     const inMemoryCap = Math.max(readAiSessionMessageCap(), MIN_IN_MEMORY_MESSAGES_PER_SESSION);
-    setSessionsRaw(prev => {
+    mutateSessions(prev => {
       const next = prev.map(s => {
         if (s.id !== sessionId) return s;
         let msgs = [...s.messages, message];
@@ -1290,28 +1354,26 @@ export function useAIState(options?: UseAIStateOptions) {
         }
         return { ...s, messages: msgs, updatedAt: Date.now() };
       });
-      setLatestAISessionsSnapshot(next);
       debouncedPersistSessions();
       return next;
     });
-  }, [debouncedPersistSessions]);
+  }, [mutateSessions, debouncedPersistSessions]);
 
   const updateLastMessage = useCallback((sessionId: string, updater: (msg: ChatMessage) => ChatMessage) => {
-    setSessionsRaw(prev => {
+    mutateSessions(prev => {
       const next = prev.map(s => {
         if (s.id !== sessionId || s.messages.length === 0) return s;
         const msgs = [...s.messages];
         msgs[msgs.length - 1] = updater(msgs[msgs.length - 1]);
         return { ...s, messages: msgs, updatedAt: Date.now() };
       });
-      setLatestAISessionsSnapshot(next);
       debouncedPersistSessions();
       return next;
     });
-  }, [debouncedPersistSessions]);
+  }, [mutateSessions, debouncedPersistSessions]);
 
   const updateMessageById = useCallback((sessionId: string, messageId: string, updater: (msg: ChatMessage) => ChatMessage) => {
-    setSessionsRaw(prev => {
+    mutateSessions(prev => {
       const next = prev.map(s => {
         if (s.id !== sessionId) return s;
         const idx = s.messages.findIndex(m => m.id === messageId);
@@ -1320,41 +1382,31 @@ export function useAIState(options?: UseAIStateOptions) {
         msgs[idx] = updater(msgs[idx]);
         return { ...s, messages: msgs, updatedAt: Date.now() };
       });
-      setLatestAISessionsSnapshot(next);
       debouncedPersistSessions();
       return next;
     });
-  }, [debouncedPersistSessions]);
+  }, [mutateSessions, debouncedPersistSessions]);
 
   const persistContextCompaction = useCallback((
     sessionId: string,
     contextCompaction: AISessionContextCompaction,
   ) => {
-    setSessionsRaw(prev => {
+    mutateSessions(prev => {
       const next = prev.map(s => s.id === sessionId
         ? { ...s, contextCompaction, updatedAt: Date.now() }
         : s);
-      setLatestAISessionsSnapshot(next);
       persistSessions(next);
       return next;
     });
-  }, [persistSessions]);
+  }, [mutateSessions, persistSessions]);
 
   const ensureDraftForScope = useCallback((scopeKey: string, agentId: string): void => {
-    let nextDraftsByScope: DraftsByScope | null = null;
-    let textOnly = false;
-
-    setDraftsByScopeRaw((prev) => {
-      const next = ensureDraftForScopeState(prev, scopeKey, agentId);
-      if (next === prev) return prev;
-      nextDraftsByScope = next;
-      textOnly = draftsByScopeEqualIgnoringAllComposerText(prev, next);
-      return next;
-    });
-
-    if (!nextDraftsByScope) return;
-
-    setLatestAIDraftsByScopeSnapshot(nextDraftsByScope);
+    const prev = latestAIDraftsByScopeSnapshot;
+    const next = ensureDraftForScopeState(prev, scopeKey, agentId);
+    if (next === prev) return;
+    const textOnly = draftsByScopeEqualIgnoringAllComposerText(prev, next);
+    setLatestAIDraftsByScopeSnapshot(next);
+    setDraftsByScopeRaw(next);
     if (textOnly) return;
     bumpDraftMutationVersion(scopeKey);
     emitAIStateChanged(AI_STATE_CHANGED_DRAFTS_BY_SCOPE);
@@ -1365,31 +1417,24 @@ export function useAIState(options?: UseAIStateOptions) {
     fallbackAgentId: string,
     updater: (draft: AIDraft) => AIDraft,
   ): void => {
-    let nextDraftsByScope: DraftsByScope | null = null;
-    let textOnly = false;
-
-    setDraftsByScopeRaw((prev) => {
-      const next = updateDraftForScope(
-        prev,
-        scopeKey,
-        fallbackAgentId,
-        (draft) => {
-          const updated = updater(draft);
-          if (updated === draft) return draft;
-          return {
-            ...updated,
-            updatedAt: Date.now(),
-          };
-        },
-      );
-      if (next === prev) return prev;
-      nextDraftsByScope = next;
-      textOnly = draftsByScopeEqualIgnoringAllComposerText(prev, next);
-      return next;
-    });
-
-    if (!nextDraftsByScope) return;
-    setLatestAIDraftsByScopeSnapshot(nextDraftsByScope);
+    const prev = latestAIDraftsByScopeSnapshot;
+    const next = updateDraftForScope(
+      prev,
+      scopeKey,
+      fallbackAgentId,
+      (draft) => {
+        const updated = updater(draft);
+        if (updated === draft) return draft;
+        return {
+          ...updated,
+          updatedAt: Date.now(),
+        };
+      },
+    );
+    if (next === prev) return;
+    const textOnly = draftsByScopeEqualIgnoringAllComposerText(prev, next);
+    setLatestAIDraftsByScopeSnapshot(next);
+    setDraftsByScopeRaw(next);
     if (textOnly) return;
     bumpDraftMutationVersion(scopeKey);
     emitAIStateChanged(AI_STATE_CHANGED_DRAFTS_BY_SCOPE);
@@ -1399,32 +1444,25 @@ export function useAIState(options?: UseAIStateOptions) {
     scopeKey: string,
     updater: (draft: AIDraft) => AIDraft,
   ): void => {
-    let nextDraftsByScope: DraftsByScope | null = null;
-    let textOnly = false;
+    const prev = latestAIDraftsByScopeSnapshot;
+    const currentDraft = prev[scopeKey];
+    if (!currentDraft) return;
 
-    setDraftsByScopeRaw((prev) => {
-      const currentDraft = prev[scopeKey];
-      if (!currentDraft) return prev;
-
-      const updated = updater(currentDraft);
-      const nextDraft = updated === currentDraft
-        ? currentDraft
-        : {
-          ...updated,
-          updatedAt: Date.now(),
-        };
-      if (nextDraft === currentDraft) return prev;
-      const next = {
-        ...prev,
-        [scopeKey]: nextDraft,
+    const updated = updater(currentDraft);
+    const nextDraft = updated === currentDraft
+      ? currentDraft
+      : {
+        ...updated,
+        updatedAt: Date.now(),
       };
-      nextDraftsByScope = next;
-      textOnly = draftsByScopeEqualIgnoringAllComposerText(prev, next);
-      return next;
-    });
-
-    if (!nextDraftsByScope) return;
-    setLatestAIDraftsByScopeSnapshot(nextDraftsByScope);
+    if (nextDraft === currentDraft) return;
+    const next: DraftsByScope = {
+      ...prev,
+      [scopeKey]: nextDraft,
+    };
+    const textOnly = draftsByScopeEqualIgnoringAllComposerText(prev, next);
+    setLatestAIDraftsByScopeSnapshot(next);
+    setDraftsByScopeRaw(next);
     if (textOnly) return;
     bumpDraftMutationVersion(scopeKey);
     emitAIStateChanged(AI_STATE_CHANGED_DRAFTS_BY_SCOPE);
@@ -1459,38 +1497,30 @@ export function useAIState(options?: UseAIStateOptions) {
   }, [setPanelViewByScope]);
 
   const clearDraftForScope = useCallback((scopeKey: string) => {
-    const currentPanelViewByScope = panelViewByScope;
-    let nextDraftsByScope: DraftsByScope | null = null;
-    let nextPanelViewByScope: PanelViewByScope | null = null;
-    let draftsChanged = false;
-    let panelViewChanged = false;
-
-    setDraftsByScopeRaw((prevDraftsByScope) => {
-      const next = clearScopeDraftState(
-        prevDraftsByScope,
-        currentPanelViewByScope,
-        scopeKey,
-      );
-      draftsChanged = next.draftsByScope !== prevDraftsByScope;
-      panelViewChanged = next.panelViewByScope !== currentPanelViewByScope;
-      nextDraftsByScope = next.draftsByScope;
-      nextPanelViewByScope = next.panelViewByScope;
-      return draftsChanged ? next.draftsByScope : prevDraftsByScope;
-    });
+    const prevDraftsByScope = latestAIDraftsByScopeSnapshot;
+    const currentPanelViewByScope = latestAIPanelViewByScopeSnapshot ?? panelViewByScope;
+    const next = clearScopeDraftState(
+      prevDraftsByScope,
+      currentPanelViewByScope,
+      scopeKey,
+    );
+    const draftsChanged = next.draftsByScope !== prevDraftsByScope;
+    const panelViewChanged = next.panelViewByScope !== currentPanelViewByScope;
 
     if (!draftsChanged && !panelViewChanged) return;
 
     bumpDraftMutationVersion(scopeKey);
     bumpDraftUploadGeneration(scopeKey);
 
-    if (draftsChanged && nextDraftsByScope) {
-      setLatestAIDraftsByScopeSnapshot(nextDraftsByScope);
+    if (draftsChanged) {
+      setLatestAIDraftsByScopeSnapshot(next.draftsByScope);
+      setDraftsByScopeRaw(next.draftsByScope);
       emitAIStateChanged(AI_STATE_CHANGED_DRAFTS_BY_SCOPE);
     }
 
-    if (panelViewChanged && nextPanelViewByScope) {
-      setLatestAIPanelViewByScopeSnapshot(nextPanelViewByScope);
-      setPanelViewByScopeRaw(nextPanelViewByScope);
+    if (panelViewChanged) {
+      setLatestAIPanelViewByScopeSnapshot(next.panelViewByScope);
+      setPanelViewByScopeRaw(next.panelViewByScope);
       emitAIStateChanged(AI_STATE_CHANGED_PANEL_VIEW_BY_SCOPE);
     }
   }, [panelViewByScope]);

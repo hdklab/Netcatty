@@ -481,6 +481,7 @@ export function VaultHostListSection({ ctx }: { ctx: VaultHostListSectionContext
       getEffectiveHostDistro={getEffectiveHostDistro}
       renderEditButton={renderHostEditButton}
       onDragStart={handleHostDragStart}
+      enterConnects={!isMultiSelectMode && (hostClickBehavior === "connect" || focusedHostId === host.id)}
       onActivate={activateHost}
       onConnect={handleHostConnect}
       onConnectRemoteDesktop={onConnectRemoteDesktop}

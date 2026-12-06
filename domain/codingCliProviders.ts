@@ -4,6 +4,7 @@ export type CodingCliProviderId =
   | 'claude'
   | 'codex'
   | 'opencode'
+  | 'agy'
   | 'gemini'
   | 'kimi'
   | 'droid'
@@ -13,7 +14,8 @@ export type CodingCliProviderId =
   | 'grok'
   | 'mimo'
   | 'dsh'
-  | 'hermes';
+  | 'hermes'
+  | 'qoder';
 
 export type CodingCliProvider = {
   id: CodingCliProviderId;
@@ -52,6 +54,13 @@ export const CODING_CLI_PROVIDERS: readonly CodingCliProvider[] = [
     command: 'opencode',
     titleHints: ['opencode'],
     iconKey: 'opencode',
+  },
+  {
+    id: 'agy',
+    label: 'Antigravity CLI',
+    command: 'agy',
+    titleHints: ['antigravity'],
+    iconKey: 'agy',
   },
   {
     id: 'gemini',
@@ -124,6 +133,15 @@ export const CODING_CLI_PROVIDERS: readonly CodingCliProvider[] = [
     command: 'hermes',
     titleHints: ['hermes', 'hermes agent'],
     iconKey: 'hermes',
+  },
+  {
+    id: 'qoder',
+    label: 'Qoder CLI',
+    command: 'qoder',
+    // The npm package exposes qodercli directly and regional builds use CN aliases.
+    aliases: ['qodercli', 'qodercn', 'qoderclicn'],
+    titleHints: ['qoder cli', 'qoder'],
+    iconKey: 'qoder',
   },
 ] as const;
 

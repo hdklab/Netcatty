@@ -20,13 +20,14 @@ export function migrateLegacyAgentSelection(agentId: string | null | undefined):
   return value || DEFAULT_EXTERNAL_AGENT_ID;
 }
 
-export type ManagedAgentKey = 'codex' | 'claude' | 'copilot' | 'cursor' | 'codebuddy' | 'opencode' | 'grok' | 'mimo' | 'dsh' | 'hermes';
+export type ManagedAgentKey = 'codex' | 'claude' | 'copilot' | 'agy' | 'cursor' | 'codebuddy' | 'opencode' | 'grok' | 'mimo' | 'dsh' | 'hermes';
 
 /** Every managed agent key, in the order the settings UI renders them. */
 export const MANAGED_AGENT_KEYS = [
   'codex',
   'claude',
   'copilot',
+  'agy',
   'cursor',
   'codebuddy',
   'opencode',
@@ -40,10 +41,11 @@ const MANAGED_AGENT_META: Record<ManagedAgentKey, { commandNames: string[]; sdkB
   codex: { commandNames: ['codex'], sdkBackend: 'codex' },
   claude: { commandNames: ['claude'], sdkBackend: 'claude' },
   copilot: { commandNames: ['copilot'], sdkBackend: 'copilot' },
+  agy: { commandNames: ['agy'], sdkBackend: 'agy' },
   cursor: { commandNames: ['cursor'], sdkBackend: 'cursor' },
-  codebuddy: { commandNames: ['codebuddy'], sdkBackend: 'codebuddy' },
   opencode: { commandNames: ['opencode'], sdkBackend: 'opencode' },
   grok: { commandNames: ['grok'], sdkBackend: 'grok' },
+  codebuddy: { commandNames: ['codebuddy'], sdkBackend: 'codebuddy' },
   mimo: { commandNames: ['mimo'], sdkBackend: 'mimo' },
   dsh: { commandNames: ['dsh'], sdkBackend: 'dsh' },
   hermes: { commandNames: ['hermes'], sdkBackend: 'hermes' },
@@ -55,6 +57,7 @@ export function isSettingsManagedDiscoveredAgent(
   return agent.command === 'codex'
     || agent.command === 'claude'
     || agent.command === 'copilot'
+    || agent.command === 'agy'
     || agent.command === 'cursor'
     || agent.command === 'codebuddy'
     || agent.command === 'opencode'

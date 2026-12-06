@@ -60,6 +60,13 @@ export function buildManagedAgentState(
         defaultAgentId,
       };
     }
+    if (existingManaged?.allowNativeUserQuestions !== undefined
+      && (agentKey === "codex" || agentKey === "codebuddy" || agentKey === "opencode")) {
+      return {
+        agents: prevAgents.map((agent) => agent.id === managedId ? { ...agent, available: false } : agent),
+        defaultAgentId,
+      };
+    }
     if (agentKey === "cursor" && (existingManaged?.apiKey || existingManaged?.cursorAuthMode === "cli-login")) {
       const defaults = AGENT_DEFAULTS[agentKey];
       const {
@@ -257,10 +264,11 @@ export function getInitialManagedAgentPaths(agents: ExternalAgentConfig[]) {
     codex: getAutoManagedAgentStoredPath(agents, "codex") ?? "",
     claude: getAutoManagedAgentStoredPath(agents, "claude") ?? "",
     copilot: getAutoManagedAgentStoredPath(agents, "copilot") ?? "",
+    agy: getAutoManagedAgentStoredPath(agents, "agy") ?? "",
     cursor: getAutoManagedAgentStoredPath(agents, "cursor") ?? "",
-    codebuddy: getAutoManagedAgentStoredPath(agents, "codebuddy") ?? "",
     opencode: getAutoManagedAgentStoredPath(agents, "opencode") ?? "",
     grok: getAutoManagedAgentStoredPath(agents, "grok") ?? "",
+    codebuddy: getAutoManagedAgentStoredPath(agents, "codebuddy") ?? "",
     mimo: getAutoManagedAgentStoredPath(agents, "mimo") ?? "",
     dsh: getAutoManagedAgentStoredPath(agents, "dsh") ?? "",
     hermes: getAutoManagedAgentStoredPath(agents, "hermes") ?? "",

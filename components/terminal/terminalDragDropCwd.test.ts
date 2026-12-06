@@ -1,13 +1,15 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
+import type { Terminal } from "@xterm/xterm";
 import type { DropEntry } from "../../lib/sftpFileUtils";
 import type { Host } from "../../types";
 import { TerminalDropNeedsSudoError } from "../../domain/sftpDropElevation";
 import {
   ActiveTerminalCwdUnavailableError,
   DEFAULT_RZ_MISSING_FALLBACK_TIMEOUT_MS,
-  handleTerminalDropEntries,
+  handleRemoteTerminalDropEntries,
+  handleTerminalFileDrop,
   openTerminalDropTransferCenter,
   resolveTerminalDropErrorMessage,
 } from "./hooks/useTerminalDragDrop";
@@ -82,11 +84,33 @@ test("terminal drag-drop asks to enable sudo when /root is not writable as the l
   assert.deepEqual(requestedKeys, ["terminal.dragDrop.needsSudoElevation"]);
 });
 
+test("local folder drop writes only the selected path without accessing the directory tree", async () => {
+  const path = "/Users/alice/projects/large-folder";
+  const transfer = {
+    files: [{ path }],
+    get items() { throw new Error("local path insertion must not enumerate upload entries"); },
+  } as unknown as DataTransfer;
+  const writes: string[] = [];
+  await handleTerminalFileDrop(transfer, {
+    host: { ...host, protocol: "local" },
+    isLocalConnection: true,
+    shellType: "posix",
+    resolveSftpInitialPath: async () => { throw new Error("unexpected SFTP lookup"); },
+    scrollToBottomAfterProgrammaticInput: () => {},
+    sessionId: "local",
+    sessionRef: { current: "local" },
+    terminalBackend: { writeToSession: (_id, data) => { writes.push(data); } },
+    termRef: { current: { focus() {} } as Terminal },
+  });
+
+  assert.deepEqual(writes, [path]);
+});
+
 test("remote SSH terminal drop triggers ZMODEM drag-drop upload", async () => {
   let uploadedFiles: unknown;
   let uploadedSessionId: string | undefined;
 
-  await handleTerminalDropEntries({
+  await handleRemoteTerminalDropEntries({
     dropEntries: [
       {
         file: {
@@ -98,11 +122,8 @@ test("remote SSH terminal drop triggers ZMODEM drag-drop upload", async () => {
       },
     ],
     host,
-    isLocalConnection: false,
     resolveSftpInitialPath: async () => "/srv/app/current",
-    scrollToBottomAfterProgrammaticInput: () => {},
     sessionId: "session-1",
-    sessionRef: { current: "session-1" },
     terminalBackend: {
       writeToSession: () => {},
       startZmodemDragDropUpload: async (sessionId, files) => {
@@ -111,7 +132,6 @@ test("remote SSH terminal drop triggers ZMODEM drag-drop upload", async () => {
         return { success: true };
       },
     },
-    termRef: { current: null },
   });
 
   assert.equal(uploadedSessionId, "session-1");
@@ -127,7 +147,7 @@ test("remote SSH terminal drop stays on ZMODEM when rz starts", async () => {
   let openedSftp = false;
   let zmodemCallback: ((event: { type: string; transferType?: string }) => void) | undefined;
 
-  await handleTerminalDropEntries({
+  await handleRemoteTerminalDropEntries({
     dropEntries: [
       {
         file: {
@@ -139,14 +159,11 @@ test("remote SSH terminal drop stays on ZMODEM when rz starts", async () => {
       },
     ],
     host,
-    isLocalConnection: false,
     onOpenSftp: () => {
       openedSftp = true;
     },
     resolveSftpInitialPath: async () => "/srv/app/current",
-    scrollToBottomAfterProgrammaticInput: () => {},
     sessionId: "session-1",
-    sessionRef: { current: "session-1" },
     terminalBackend: {
       writeToSession: () => {},
       cancelZmodem: () => {},
@@ -163,7 +180,6 @@ test("remote SSH terminal drop stays on ZMODEM when rz starts", async () => {
         return { success: true };
       },
     },
-    termRef: { current: null },
   });
 
   assert.equal(openedSftp, false);
@@ -173,7 +189,7 @@ test("remote SSH terminal drop still waits for rz after the old 2.5 second deadl
   let openedSftp = false;
   let zmodemCallback: ((event: { type: string; transferType?: string }) => void) | undefined;
 
-  await handleTerminalDropEntries({
+  await handleRemoteTerminalDropEntries({
     dropEntries: [{
       file: {
         name: "report.txt",
@@ -183,12 +199,9 @@ test("remote SSH terminal drop still waits for rz after the old 2.5 second deadl
       isDirectory: false,
     }],
     host,
-    isLocalConnection: false,
     onOpenSftp: () => { openedSftp = true; },
     resolveSftpInitialPath: async () => "/srv/app/current",
-    scrollToBottomAfterProgrammaticInput: () => {},
     sessionId: "session-1",
-    sessionRef: { current: "session-1" },
     terminalBackend: {
       writeToSession: () => {},
       cancelZmodem: () => {},
@@ -204,7 +217,6 @@ test("remote SSH terminal drop still waits for rz after the old 2.5 second deadl
         return { success: true };
       },
     },
-    termRef: { current: null },
   });
 
   assert.equal(openedSftp, false);
@@ -213,7 +225,7 @@ test("remote SSH terminal drop still waits for rz after the old 2.5 second deadl
 test("serial terminal drop does not wrap rz with an SSH shell fallback", async () => {
   let uploadCommandSeen: string | undefined;
 
-  await handleTerminalDropEntries({
+  await handleRemoteTerminalDropEntries({
     dropEntries: [
       {
         file: {
@@ -225,12 +237,9 @@ test("serial terminal drop does not wrap rz with an SSH shell fallback", async (
       },
     ],
     host: { ...host, protocol: "serial" } as Host,
-    isLocalConnection: false,
     onOpenSftp: () => {},
     resolveSftpInitialPath: async () => "/srv/app/current",
-    scrollToBottomAfterProgrammaticInput: () => {},
     sessionId: "session-1",
-    sessionRef: { current: "session-1" },
     terminalBackend: {
       writeToSession: () => {},
       cancelZmodem: () => {},
@@ -240,7 +249,6 @@ test("serial terminal drop does not wrap rz with an SSH shell fallback", async (
         return { success: true };
       },
     },
-    termRef: { current: null },
   });
 
   assert.equal(uploadCommandSeen, undefined);
@@ -249,7 +257,7 @@ test("serial terminal drop does not wrap rz with an SSH shell fallback", async (
 test("telnet terminal drop does not wrap rz with an SSH shell fallback", async () => {
   let uploadCommandSeen: string | undefined;
 
-  await handleTerminalDropEntries({
+  await handleRemoteTerminalDropEntries({
     dropEntries: [
       {
         file: {
@@ -261,12 +269,9 @@ test("telnet terminal drop does not wrap rz with an SSH shell fallback", async (
       },
     ],
     host: { ...host, protocol: "telnet" } as Host,
-    isLocalConnection: false,
     onOpenSftp: () => {},
     resolveSftpInitialPath: async () => "/srv/app/current",
-    scrollToBottomAfterProgrammaticInput: () => {},
     sessionId: "session-1",
-    sessionRef: { current: "session-1" },
     terminalBackend: {
       writeToSession: () => {},
       cancelZmodem: () => {},
@@ -276,7 +281,6 @@ test("telnet terminal drop does not wrap rz with an SSH shell fallback", async (
         return { success: true };
       },
     },
-    termRef: { current: null },
   });
 
   assert.equal(uploadCommandSeen, undefined);
@@ -288,10 +292,9 @@ test("network device drop falls back to SFTP upload with a freshly resolved cwd"
   let openedEntries: DropEntry[] | undefined;
   let openedSessionId: string | undefined;
 
-  await handleTerminalDropEntries({
+  await handleRemoteTerminalDropEntries({
     dropEntries,
     host,
-    isLocalConnection: false,
     isNetworkDevice: true,
     onOpenSftp: (_host, initialPath, pendingUploadEntries, sourceSessionId) => {
       openedPath = initialPath;
@@ -302,13 +305,10 @@ test("network device drop falls back to SFTP upload with a freshly resolved cwd"
       receivedOptions = options;
       return "/srv/app/current";
     },
-    scrollToBottomAfterProgrammaticInput: () => {},
     sessionId: "session-1",
-    sessionRef: { current: "session-1" },
     terminalBackend: {
       writeToSession: () => {},
     },
-    termRef: { current: null },
   });
 
   assert.deepEqual(receivedOptions, {
@@ -328,7 +328,7 @@ test("remote SSH terminal drop falls back to SFTP when rz is unavailable", async
   let dataCallback: ((chunk: string) => void) | undefined;
   let cancelled: { sessionId: string; interrupt?: boolean } | undefined;
 
-  await handleTerminalDropEntries({
+  await handleRemoteTerminalDropEntries({
     dropEntries: [
       {
         file: {
@@ -340,7 +340,6 @@ test("remote SSH terminal drop falls back to SFTP when rz is unavailable", async
       },
     ],
     host,
-    isLocalConnection: false,
     onOpenSftp: (_host, initialPath, pendingUploadEntries, sourceSessionId) => {
       openedPath = initialPath;
       openedEntries = pendingUploadEntries;
@@ -350,9 +349,7 @@ test("remote SSH terminal drop falls back to SFTP when rz is unavailable", async
       receivedOptions = options;
       return "/srv/app/current";
     },
-    scrollToBottomAfterProgrammaticInput: () => {},
     sessionId: "session-1",
-    sessionRef: { current: "session-1" },
     terminalBackend: {
       writeToSession: () => {},
       onSessionData: (_sessionId: string, cb: (chunk: string) => void) => {
@@ -373,7 +370,6 @@ test("remote SSH terminal drop falls back to SFTP when rz is unavailable", async
         return { success: true };
       },
     },
-    termRef: { current: null },
   });
 
   assert.deepEqual(receivedOptions, {
@@ -393,7 +389,7 @@ test("remote SSH terminal drop falls back to SFTP when rz never starts", async (
   let openedEntries: DropEntry[] | undefined;
   let cancelled: { sessionId: string; interrupt?: boolean } | undefined;
 
-  await handleTerminalDropEntries({
+  await handleRemoteTerminalDropEntries({
     dropEntries: [
       {
         file: {
@@ -405,7 +401,6 @@ test("remote SSH terminal drop falls back to SFTP when rz never starts", async (
       },
     ],
     host,
-    isLocalConnection: false,
     onOpenSftp: (_host, initialPath, pendingUploadEntries) => {
       openedPath = initialPath;
       openedEntries = pendingUploadEntries;
@@ -414,9 +409,7 @@ test("remote SSH terminal drop falls back to SFTP when rz never starts", async (
       receivedOptions = options;
       return "/srv/app/current";
     },
-    scrollToBottomAfterProgrammaticInput: () => {},
     sessionId: "session-1",
-    sessionRef: { current: "session-1" },
     terminalBackend: {
       writeToSession: () => {},
       onSessionData: () => () => {},
@@ -426,7 +419,6 @@ test("remote SSH terminal drop falls back to SFTP when rz never starts", async (
       startZmodemDragDropUpload: async () => ({ success: true }),
     },
     rzMissingFallbackTimeoutMs: 1,
-    termRef: { current: null },
   });
 
   assert.deepEqual(receivedOptions, {
@@ -460,19 +452,16 @@ test("remote SSH folder drop uses SFTP to preserve directory structure", async (
     },
   ];
 
-  await handleTerminalDropEntries({
+  await handleRemoteTerminalDropEntries({
     dropEntries: folderEntries,
     host,
-    isLocalConnection: false,
     onOpenSftp: (_host, _initialPath, pendingUploadEntries, origin, source) => {
       openedEntries = pendingUploadEntries;
       originSessionId = origin;
       sourceSessionId = source;
     },
     resolveSftpInitialPath: async () => "/srv/app/current",
-    scrollToBottomAfterProgrammaticInput: () => {},
     sessionId: "session-1",
-    sessionRef: { current: "session-1" },
     terminalBackend: {
       writeToSession: () => {},
       startZmodemDragDropUpload: async () => {
@@ -480,7 +469,6 @@ test("remote SSH folder drop uses SFTP to preserve directory structure", async (
         return { success: true };
       },
     },
-    termRef: { current: null },
   });
 
   assert.equal(zmodemStarted, false);
@@ -493,20 +481,16 @@ test("Mosh folder drop keeps its origin but opens a fresh SFTP route", async () 
   let originSessionId: string | undefined;
   let sourceSessionId: string | undefined;
 
-  await handleTerminalDropEntries({
+  await handleRemoteTerminalDropEntries({
     dropEntries: [{ file: null, relativePath: "docs", isDirectory: true }],
     host: { ...host, moshEnabled: true },
-    isLocalConnection: false,
     onOpenSftp: (_host, _path, _entries, origin, source) => {
       originSessionId = origin;
       sourceSessionId = source;
     },
     resolveSftpInitialPath: async () => "/srv/app/current",
-    scrollToBottomAfterProgrammaticInput: () => {},
     sessionId: "mosh-session",
-    sessionRef: { current: "mosh-session" },
     terminalBackend: { writeToSession: () => {} },
-    termRef: { current: null },
   });
 
   assert.equal(originSessionId, "mosh-session");
@@ -518,7 +502,7 @@ test("ET rz fallback keeps its origin but opens a fresh SFTP route", async () =>
   let sourceSessionId: string | undefined;
   let dataCallback: ((chunk: string) => void) | undefined;
 
-  await handleTerminalDropEntries({
+  await handleRemoteTerminalDropEntries({
     dropEntries: [{
       file: {
         name: "report.txt",
@@ -528,15 +512,12 @@ test("ET rz fallback keeps its origin but opens a fresh SFTP route", async () =>
       isDirectory: false,
     }],
     host: { ...host, etEnabled: true },
-    isLocalConnection: false,
     onOpenSftp: (_host, _path, _entries, origin, source) => {
       originSessionId = origin;
       sourceSessionId = source;
     },
     resolveSftpInitialPath: async () => "/srv/app/current",
-    scrollToBottomAfterProgrammaticInput: () => {},
     sessionId: "et-session",
-    sessionRef: { current: "et-session" },
     terminalBackend: {
       writeToSession: () => {},
       onSessionData: (_sessionId, callback) => {
@@ -551,7 +532,6 @@ test("ET rz fallback keeps its origin but opens a fresh SFTP route", async () =>
         return { success: true };
       },
     },
-    termRef: { current: null },
   });
 
   assert.equal(originSessionId, "et-session");
@@ -562,20 +542,16 @@ test("remote SSH folder drop to /root reuses the saved host password for sudo SF
   let openedHost: Host | undefined;
   let openedPath: string | undefined;
 
-  await handleTerminalDropEntries({
+  await handleRemoteTerminalDropEntries({
     dropEntries: [{ file: null, relativePath: "docs", isDirectory: true }],
     host: { ...host, password: "secret" },
-    isLocalConnection: false,
     onOpenSftp: (nextHost, initialPath) => {
       openedHost = nextHost;
       openedPath = initialPath;
     },
     resolveSftpInitialPath: async () => "/root",
-    scrollToBottomAfterProgrammaticInput: () => {},
     sessionId: "session-1",
-    sessionRef: { current: "session-1" },
     terminalBackend: { writeToSession: () => {} },
-    termRef: { current: null },
   });
 
   assert.equal(openedPath, "/root");
@@ -587,21 +563,17 @@ test("remote SSH folder drop to /root reuses the saved host password for sudo SF
 test("remote SSH folder drop to /root uses a resolved identity username over a stale host username", async () => {
   let openedHost: Host | undefined;
 
-  await handleTerminalDropEntries({
+  await handleRemoteTerminalDropEntries({
     dropEntries: [{ file: null, relativePath: "docs", isDirectory: true }],
     host: { ...host, username: "root", password: "secret" },
     resolvedLoginUsername: "alice",
     resolvedSudoPassword: "secret",
-    isLocalConnection: false,
     onOpenSftp: (nextHost) => {
       openedHost = nextHost;
     },
     resolveSftpInitialPath: async () => "/root",
-    scrollToBottomAfterProgrammaticInput: () => {},
     sessionId: "session-1",
-    sessionRef: { current: "session-1" },
     terminalBackend: { writeToSession: () => {} },
-    termRef: { current: null },
   });
 
   assert.equal(openedHost?.sftpSudo, true);
@@ -610,20 +582,16 @@ test("remote SSH folder drop to /root uses a resolved identity username over a s
 test("remote SSH folder drop to /root uses a resolved identity password", async () => {
   let openedHost: Host | undefined;
 
-  await handleTerminalDropEntries({
+  await handleRemoteTerminalDropEntries({
     dropEntries: [{ file: null, relativePath: "docs", isDirectory: true }],
     host: { ...host, identityId: "id-1" },
     resolvedSudoPassword: "identity-secret",
-    isLocalConnection: false,
     onOpenSftp: (nextHost) => {
       openedHost = nextHost;
     },
     resolveSftpInitialPath: async () => "/root",
-    scrollToBottomAfterProgrammaticInput: () => {},
     sessionId: "session-1",
-    sessionRef: { current: "session-1" },
     terminalBackend: { writeToSession: () => {} },
-    termRef: { current: null },
   });
 
   assert.equal(openedHost?.sftpSudo, true);
@@ -641,19 +609,15 @@ test("folder drop after choosing deploy identity keeps its saved sudo password",
     authMethod: "password", username: "deploy", password: "deploy-secret", savedToHost: false,
   });
   let openedHost: Host | undefined;
-  await handleTerminalDropEntries({
+  await handleRemoteTerminalDropEntries({
     dropEntries: [{ file: null, relativePath: "docs", isDirectory: true }],
     host: sftpHost,
     resolvedLoginUsername: sftpHost.username,
     resolvedSudoPassword: identity.password,
-    isLocalConnection: false,
     onOpenSftp: (nextHost) => { openedHost = nextHost; },
     resolveSftpInitialPath: async () => "/root",
-    scrollToBottomAfterProgrammaticInput: () => {},
     sessionId: "session-1",
-    sessionRef: { current: "session-1" },
     terminalBackend: { writeToSession: () => {} },
-    termRef: { current: null },
   });
   assert.equal(openedHost?.username, "deploy");
   assert.equal(openedHost?.identityId, "deploy-id");
@@ -665,19 +629,15 @@ test("remote SSH folder drop to /root fails closed without a saved sudo password
   let openedSftp = false;
 
   await assert.rejects(
-    handleTerminalDropEntries({
+    handleRemoteTerminalDropEntries({
       dropEntries: [{ file: null, relativePath: "docs", isDirectory: true }],
       host,
-      isLocalConnection: false,
       onOpenSftp: () => {
         openedSftp = true;
       },
       resolveSftpInitialPath: async () => "/root",
-      scrollToBottomAfterProgrammaticInput: () => {},
       sessionId: "session-1",
-      sessionRef: { current: "session-1" },
       terminalBackend: { writeToSession: () => {} },
-      termRef: { current: null },
     }),
     TerminalDropNeedsSudoError,
   );
@@ -688,19 +648,15 @@ test("remote SSH folder drop to /root fails closed without a saved sudo password
 test("remote SSH folder drop to the login home does not enable sudo", async () => {
   let openedHost: Host | undefined;
 
-  await handleTerminalDropEntries({
+  await handleRemoteTerminalDropEntries({
     dropEntries: [{ file: null, relativePath: "docs", isDirectory: true }],
     host: { ...host, password: "secret" },
-    isLocalConnection: false,
     onOpenSftp: (nextHost) => {
       openedHost = nextHost;
     },
     resolveSftpInitialPath: async () => "/home/alice",
-    scrollToBottomAfterProgrammaticInput: () => {},
     sessionId: "session-1",
-    sessionRef: { current: "session-1" },
     terminalBackend: { writeToSession: () => {} },
-    termRef: { current: null },
   });
 
   assert.equal(openedHost?.sftpSudo, undefined);
@@ -711,7 +667,7 @@ test("remote SSH folder drop refuses to guess a destination when the active shel
   let receivedOptions: unknown;
 
   await assert.rejects(
-    handleTerminalDropEntries({
+    handleRemoteTerminalDropEntries({
       dropEntries: [
         {
           file: null,
@@ -720,7 +676,6 @@ test("remote SSH folder drop refuses to guess a destination when the active shel
         },
       ],
       host,
-      isLocalConnection: false,
       onOpenSftp: () => {
         openedSftp = true;
       },
@@ -728,13 +683,10 @@ test("remote SSH folder drop refuses to guess a destination when the active shel
         receivedOptions = options;
         return undefined;
       },
-      scrollToBottomAfterProgrammaticInput: () => {},
       sessionId: "session-1",
-      sessionRef: { current: "session-1" },
       terminalBackend: {
         writeToSession: () => {},
       },
-      termRef: { current: null },
     }),
     /Could not determine the active terminal directory/,
   );

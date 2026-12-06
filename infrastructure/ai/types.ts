@@ -6,6 +6,7 @@ import type { ProviderContinuation } from './providerContinuation';
 export type { AgentActivity, AgentUsage } from '../../domain/agentActivity';
 
 export type AIProviderId =
+  | 'hualong'
   | 'openai'
   | 'anthropic'
   | 'google'
@@ -329,6 +330,8 @@ export interface ExternalAgentConfig {
   cursorAuthMode?: CursorAuthMode;
   /** Experimental Codex transport. Missing values keep the existing SDK behavior. */
   codexRuntime?: CodexRuntime;
+  /** Opt in to optional structured questions for supported native runtimes. */
+  allowNativeUserQuestions?: boolean;
   /**
    * Grok Build transport. Missing values default to ACP (`grok agent stdio`).
    * `streaming-json` is the original headless `grok -p --output-format streaming-json` path.
@@ -389,8 +392,8 @@ export interface DiscoveredAgent {
   /** @deprecated Legacy discovery field from the pre-SDK migration. */
   acpCommand?: string;
   acpArgs?: string[];
-  /** SDK backend key (claude|codex|copilot|cursor|codebuddy|opencode|grok|mimo|dsh|hermes) — the routing value. */
-  sdkBackend?: 'claude' | 'codex' | 'copilot' | 'cursor' | 'codebuddy' | 'opencode' | 'grok' | 'mimo' | 'dsh' | 'hermes';
+  /** SDK backend key (claude|codex|copilot|agy|cursor|codebuddy|opencode|grok|mimo|dsh|hermes) — the routing value. */
+  sdkBackend?: 'claude' | 'codex' | 'copilot' | 'agy' | 'cursor' | 'codebuddy' | 'opencode' | 'grok' | 'mimo' | 'dsh' | 'hermes';
   /** Absolute resolved CLI path (preferred over `path`). */
   binPath?: string;
   installed?: boolean;
@@ -482,6 +485,8 @@ export interface ProviderPreset {
   defaultBaseURL: string;
   modelsEndpoint?: string;
   defaultModels?: readonly string[];
+  /** Official sponsor / partner signup URL shown in the provider picker and config form. */
+  sponsorUrl?: string;
   /**
    * The service fixes the wire protocol instead of exposing it as a user
    * choice. Hide those controls and ignore stored overrides so a stale config
@@ -502,6 +507,13 @@ export type FixedModelProtocol = 'chat' | 'responses' | 'messages' | 'google';
 
 // Provider presets for quick setup
 export const PROVIDER_PRESETS: Record<AIProviderId, ProviderPreset> = {
+  hualong: {
+    name: 'HuaLongAI',
+    defaultBaseURL: 'https://api.hualong.online/v1',
+    modelsEndpoint: '/models',
+    defaultModels: ['deepseek-v4.1-flash'],
+    sponsorUrl: 'https://netcatty.hualong-ai.com/',
+  },
   openai: { name: 'OpenAI', defaultBaseURL: 'https://api.openai.com/v1', modelsEndpoint: '/models' },
   anthropic: { name: 'Anthropic', defaultBaseURL: 'https://api.anthropic.com', modelsEndpoint: '/v1/models' },
   google: { name: 'Google AI', defaultBaseURL: 'https://generativelanguage.googleapis.com/v1beta' },
@@ -1070,6 +1082,14 @@ export const HERMES_MODEL_PRESETS: AgentModelPreset[] = [
   { id: 'deepseek-v4-pro', name: 'DeepSeek V4 Pro' },
 ];
 
+export const AGY_MODEL_PRESETS: AgentModelPreset[] = [
+  { id: 'gemini-4-neon-high', name: 'Gemini 4 Neon (High)' },
+  { id: 'gemini-4-neon-medium', name: 'Gemini 4 Neon (Medium)' },
+  { id: 'gemini-4-carbon-high', name: 'Gemini 4 Carbon (High)' },
+  { id: 'claude-opus-5-5-high', name: 'Claude Opus 5.5 (High)' },
+  { id: 'claude-sonnet-5-5-high', name: 'Claude Sonnet 5.5 (High)' },
+];
+
 export function getAgentModelPresets(
   agentCommand?: string,
   sdkBackend?: string,
@@ -1079,6 +1099,7 @@ export function getAgentModelPresets(
   const backend = String(sdkBackend || '').trim().toLowerCase();
   if (backend === 'claude') return CLAUDE_MODEL_PRESETS;
   if (backend === 'codex') return CODEX_MODEL_PRESETS;
+  if (backend === 'agy') return AGY_MODEL_PRESETS;
   if (backend === 'cursor') return CURSOR_MODEL_PRESETS;
   if (backend === 'codebuddy') return CODEBUDDY_MODEL_PRESETS;
   if (backend === 'opencode') return OPENCODE_MODEL_PRESETS;
@@ -1096,6 +1117,7 @@ export function getAgentModelPresets(
   const basename = agentCommand.split(/[\\/]/).pop()?.toLowerCase() ?? '';
   if (basename.startsWith('claude')) return CLAUDE_MODEL_PRESETS;
   if (basename.startsWith('codex')) return CODEX_MODEL_PRESETS;
+  if (basename === 'agy' || basename.startsWith('agy.')) return AGY_MODEL_PRESETS;
   // Cursor CLI login resolves to `cursor-agent` on PATH.
   if (
     basename.startsWith('cursor')
