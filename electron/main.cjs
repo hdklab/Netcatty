@@ -1553,12 +1553,14 @@ if (!gotLock) {
         //     copy-paste flows (navigator.clipboard.{read,write}Text)
         //   - media: microphone capture for the AI panel's voice input
         //   - fullscreen: remote desktop (RDP/VNC) true native fullscreen
+        //   - keyboardLock: keep Escape inside fullscreen remote desktop sessions
         const APP_ALLOWED_PERMISSIONS = new Set([
           "local-fonts",
           "clipboard-read",
           "clipboard-sanitized-write",
           "media",
           "fullscreen",
+          "keyboardLock",
         ]);
 
         defaultSession.setPermissionRequestHandler((wc, permission, callback, details) => {

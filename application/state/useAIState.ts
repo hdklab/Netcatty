@@ -34,7 +34,7 @@ import {
   setSessionView,
   updateDraftForScope,
 } from './aiDraftState';
-import { convertFilesToUploads } from './useFileUpload';
+import { convertFilesToUploads, type ConvertFilesResult } from './useFileUpload';
 import { removeProviderReferences } from './aiProviderCleanup';
 import { publishAISessionsSnapshot } from './aiSessionsStore';
 import { planSessionFork } from '../../domain/aiSessionFork';
@@ -103,6 +103,7 @@ import {
 } from '../../domain/aiUndoLastTurn';
 import {
   applySessionTitleIfCurrent,
+  type UserTitleApproval,
   buildFallbackTitle,
   canAutoTitleSession,
   resolveEffectiveTitleModelConfig,
@@ -114,6 +115,7 @@ export type RegenerateSessionTitleResult =
   | { status: 'unchanged'; title: string }
   | { status: 'busy' }
   | { status: 'no-model' }
+  | { status: 'protected' }
   | { status: 'empty' }
   | { status: 'error'; error: string };
 
@@ -966,7 +968,7 @@ export function useAIState(options?: UseAIStateOptions) {
     });
   }, [mutateSessions, persistSessions]);
 
-  const updateSessionTitle = useCallback((sessionId: string, title: string) => {
+  const updateSessionTitle = useCallback((sessionId: string, title: string, origin: 'user' | 'automatic' = 'user') => {
     // Manual rename supersedes any in-flight automatic title generation.
     const pendingTitleController = titleAbortControllersRef.current.get(sessionId);
     if (pendingTitleController) {
@@ -974,7 +976,12 @@ export function useAIState(options?: UseAIStateOptions) {
       pendingTitleController.abort();
     }
     mutateSessions(prev => {
-      const next = prev.map(s => s.id === sessionId ? { ...s, title, updatedAt: Date.now() } : s);
+      const now = Date.now();
+      const next = origin === 'automatic'
+        ? applySessionTitleIfCurrent(prev, sessionId, title, undefined, now).sessions
+        : prev.map(s => s.id === sessionId ? {
+            ...s, title, updatedAt: now, userTitleUpdatedAt: Math.max(now, (s.userTitleUpdatedAt ?? 0) + 1),
+          } : s);
       persistSessions(next);
       return next;
     });
@@ -1054,6 +1061,9 @@ export function useAIState(options?: UseAIStateOptions) {
       const generateTitle = generateSessionTitleRef.current
         ?? (await import('../../infrastructure/ai/sessionTitleGeneration')).generateSessionLlmTitle;
 
+      const currentBeforeRequest = (latestAISessionsSnapshot ?? sessionsRef.current).find(s => s.id === sessionId);
+      if (requestController.signal.aborted || currentBeforeRequest?.userTitleUpdatedAt !== undefined) return;
+
       const generated = await generateTitle(
         { messages: sourceMessages },
         {
@@ -1103,7 +1113,7 @@ export function useAIState(options?: UseAIStateOptions) {
    * (session-history management: no placeholder gate). The old title is the
    * expected value, so a user rename during generation still wins.
    */
-  const regenerateSessionTitle = useCallback(async (sessionId: string, expectedTitle?: string): Promise<RegenerateSessionTitleResult> => {
+  const regenerateSessionTitle = useCallback(async (sessionId: string, expectedTitle?: string, approval?: UserTitleApproval): Promise<RegenerateSessionTitleResult> => {
     if (!sessionId || titleAbortControllersRef.current.has(sessionId)) {
       return { status: 'busy' };
     }
@@ -1114,6 +1124,10 @@ export function useAIState(options?: UseAIStateOptions) {
     }
     if (expectedTitle !== undefined && session.title !== expectedTitle) {
       return { status: 'unchanged', title: session.title };
+    }
+    if (session.userTitleUpdatedAt !== undefined
+      && (!approval || approval.userTitleUpdatedAt !== session.userTitleUpdatedAt || approval.title !== session.title)) {
+      return { status: 'protected' };
     }
     const resolvedTitleConfig = resolveEffectiveTitleModelConfig({
       titleModel: titleModelRef.current,
@@ -1164,7 +1178,7 @@ export function useAIState(options?: UseAIStateOptions) {
       const current = latestAISessionsSnapshot ?? (mountedRef.current ? sessionsRef.current : getPersistedAiSessionsSnapshot());
       const currentSession = current.find((item) => item.id === sessionId);
       if (!currentSession) return { status: 'empty' };
-      const result = applySessionTitleIfCurrent(current, sessionId, generated, session.title);
+      const result = applySessionTitleIfCurrent(current, sessionId, generated, session.title, Date.now(), approval);
       if (!result.updated) return { status: 'unchanged', title: currentSession.title };
       setLatestAISessionsSnapshot(result.sessions);
       persistSessions(result.sessions);
@@ -1529,20 +1543,21 @@ export function useAIState(options?: UseAIStateOptions) {
     scopeKey: string,
     fallbackAgentId: string,
     inputFiles: File[],
-  ) => {
+  ): Promise<ConvertFilesResult> => {
     ensureDraftForScope(scopeKey, fallbackAgentId);
     const initialUploadGeneration = getDraftUploadGeneration(scopeKey);
-    const uploads = await convertFilesToUploads(inputFiles);
-    if (uploads.length === 0) return;
+    const result = await convertFilesToUploads(inputFiles);
+    if (result.uploads.length === 0) return result;
 
     if (getDraftUploadGeneration(scopeKey) !== initialUploadGeneration) {
-      return;
+      return result;
     }
 
     updateDraftIfPresent(scopeKey, (draft) => ({
       ...draft,
-      attachments: [...draft.attachments, ...uploads],
+      attachments: [...draft.attachments, ...result.uploads],
     }));
+    return result;
   }, [ensureDraftForScope, updateDraftIfPresent]);
 
   const removeDraftFile = useCallback((scopeKey: string, fallbackAgentId: string, fileId: string) => {
